@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; font: 12px system-ui; color: #e2e8f0; }
+  body { margin: 4px; }
+  .pads { display: flex; gap: 12px; }
+  .pad { flex: 1; min-width: 0; text-align: center; }
+  .label { min-height: 32px; }
+  canvas { width: 100%; aspect-ratio: 1; background: #172033; border: 1px solid #64748b;
+    border-radius: 8px; touch-action: none; cursor: crosshair; }
+  button { width: 100%; padding: 7px; margin-top: 8px; cursor: pointer; }
+  output { display: block; font-variant-numeric: tabular-nums; }
+  #status { min-height: 16px; color: #fbbf24; }
+</style>
+<div class="pads">
+  <div class="pad"><div class="label">Left · Y = forward · X = sideways</div><canvas id="left" width="240" height="240"></canvas><output id="leftValue"></output></div>
+  <div class="pad"><div class="label">Right · X = turn</div><canvas id="right" width="240" height="240"></canvas><output id="rightValue"></output></div>
+</div>
+<button id="reset">Reset both sticks → (0, 0)</button>
+<div id="status"></div>
+<script>
+let axes = [0, 0, 0, 0], dirty = false, dragging = false, sending = false;
+const status = document.querySelector('#status');
+function draw() {
+  ['left', 'right'].forEach((name, i) => {
+    const canvas = document.getElementById(name), ctx = canvas.getContext('2d');
+    const [x, y] = axes.slice(i * 2, i * 2 + 2);
+    ctx.clearRect(0, 0, 240, 240);
+    ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(120, 8); ctx.lineTo(120, 232);
+    ctx.moveTo(8, 120); ctx.lineTo(232, 120); ctx.stroke();
+    ctx.fillStyle = '#94a3b8'; ctx.font = '14px system-ui';
+    ctx.fillText('+Y', 125, 18); ctx.fillText('+X', 211, 115);
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(120, 120); ctx.lineTo(120 + 110*x, 120 - 110*y); ctx.stroke();
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(120 + 110*x, 120 - 110*y, 8, 0, Math.PI*2); ctx.fill();
+    document.getElementById(name + 'Value').textContent = `(${x.toFixed(2)}, ${y.toFixed(2)})`;
+  });
+}
+['left', 'right'].forEach((name, i) => {
+  const canvas = document.getElementById(name);
+  function move(e) {
+    const r = canvas.getBoundingClientRect(), clamp = v => Math.max(-1, Math.min(1, v));
+    axes[i*2] = clamp(((e.clientX-r.left)/r.width*240 - 120)/110);
+    axes[i*2+1] = clamp((120 - (e.clientY-r.top)/r.height*240)/110);
+    dirty = true; draw();
+  }
+  canvas.onpointerdown = e => { dragging = true; canvas.setPointerCapture(e.pointerId); move(e); };
+  canvas.onpointermove = e => { if (canvas.hasPointerCapture(e.pointerId)) move(e); };
+  canvas.onpointerup = e => { move(e); dragging = false; canvas.releasePointerCapture(e.pointerId); };
+  canvas.onpointercancel = () => { dragging = false; }; // Hold the last point.
+});
+document.querySelector('#reset').onclick = () => { axes = [0,0,0,0]; dirty = true; draw(); };
+async function sync() {
+  if (sending) return;
+  sending = true;
+  const writing = dirty;
+  try {
+    if (writing) {
+      dirty = false;
+      const response = await fetch('state', {method:'POST', body:JSON.stringify(axes)});
+      if (!response.ok) throw Error('Command rejected');
+    } else if (!dragging) {
+      const response = await fetch('state');
+      if (!response.ok) throw Error('Connection lost');
+      const value = await response.json();
+      if (!dirty && !dragging) { axes = value; draw(); }
+    }
+    status.textContent = '';
+  } catch (error) {
+    if (writing) dirty = true;
+    status.textContent = 'Connection lost; last command remains held';
+  } finally { sending = false; }
+}
+draw(); sync(); setInterval(sync, 100);
+</script>

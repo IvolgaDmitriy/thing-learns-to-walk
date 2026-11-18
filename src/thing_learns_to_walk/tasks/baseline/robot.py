@@ -35,8 +35,8 @@ CRAB_Q = (
 ROOT_HEIGHT = 0.093
 
 
-def floating_hand_spec(stiffness_scale=1.0):
-    spec = load_spec()
+def floating_hand_spec(stiffness_scale=1.0, hand_side="right"):
+    spec = load_spec(hand_side)
     defaults = mujoco.MjSpec().option
     for field in ("integrator", "iterations", "jacobian", "tolerance"):
         setattr(spec.option, field, getattr(defaults, field))

@@ -12,13 +12,16 @@ import mujoco
 import numpy as np
 
 
-def load_spec() -> mujoco.MjSpec:
-    path = Path(__file__).parent / "mjcf/right.xml"
+def load_spec(hand_side: str = "right") -> mujoco.MjSpec:
+    if hand_side not in ("left", "right"):
+        raise ValueError(f"Unknown hand side: {hand_side}")
+    native_prefix = hand_side[0]
+    path = Path(__file__).parent / f"mjcf/{hand_side}.xml"
     document = ET.parse(path).getroot()
     support = document.find("./worldbody/body")
     wrist = support.find("body") if support is not None else None
-    if wrist is None or wrist.get("name") != "r_wrist":
-        raise ValueError("Expected the Hand 2 right-wrist description")
+    if wrist is None or wrist.get("name") != f"{native_prefix}_wrist":
+        raise ValueError(f"Expected the Hand 2 {hand_side}-wrist description")
 
     # Build a new world tree. Reversing the mount-to-wrist transform preserves
     # all relative geometry and inertia while making the palm the root body.
@@ -37,7 +40,13 @@ def load_spec() -> mujoco.MjSpec:
     world.clear()
     world.append(palm)
 
-    names = {"r_wrist": "right_palm_link", "r_mount": "right_mount", "r_wrist_imu_frame": "right_wrist_imu_frame"}
+    # Keep the established internal names for both models; side is recorded in
+    # the configuration and policy interface, not inferred from these names.
+    names = {
+        f"{native_prefix}_wrist": "right_palm_link",
+        f"{native_prefix}_mount": "right_mount",
+        f"{native_prefix}_wrist_imu_frame": "right_wrist_imu_frame",
+    }
     fingers = [child for child in palm.findall("body") if child is not mount]
     if len(fingers) != 5:
         raise ValueError("The walking policy requires five fingers")
@@ -73,7 +82,7 @@ def load_spec() -> mujoco.MjSpec:
         actuator.set("name", actuator.get("joint") + "_actuator")
     # The floating walking model installs its own IMU sensors at the same site.
     document.remove(document.find("sensor"))
-    document.set("model", "wujihand2-right-mjlab")
+    document.set("model", f"wujihand2-{hand_side}-mjlab")
     spec = mujoco.MjSpec.from_string(ET.tostring(document, encoding="unicode"))
     spec.modelfiledir = str(path.parent)
     mesh_root = path.parent / spec.meshdir

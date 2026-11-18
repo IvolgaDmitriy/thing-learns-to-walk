@@ -32,6 +32,11 @@ uv run --locked walk-train WujiHand2-Flat \
 ```
 
 Use `WujiHand2-Baseline`, `WujiHand2-Thumb` or `WujiHand2-Raised` for the other tasks.
+Add `--hand left` to train on the official left-hand model; `--hand right` is
+the default. The selected side is recorded as `hand_side` in `params/env.yaml`.
+Both sides use the same actuator limits and control settings, with a separately
+settled initial stance for each model. The selection is supported by
+`walk-train`; mjlab's generic `train` entry point uses the default right hand.
 For commands saved with an older release, replace the `WujiHand2-Velocity-` prefix
 with `WujiHand2-`. The imported checkpoints use the same policy interfaces. Training from
 scratch is supported, but the imported Thumb result came from staged fine-tuning,
@@ -97,6 +102,10 @@ right joystick controls yaw. Commands remain held after release and reset;
 reset both sticks to stop. Use `--viser-port`, `--joystick-port` and
 `--viser-host` to configure the servers. For remote playback forward both ports:
 `ssh -L 8080:localhost:8080 -L 8081:localhost:8081 <host>`.
+
+Use the same `--hand left` or `--hand right` selection as in training. Checkpoint
+loading rejects a model from the other side. The imported checkpoints are for
+the right hand. `walk-evaluate` currently uses the right hand.
 
 Heading hold is an optional external command controller. It captures heading on
 entry into translation and adds at most 0.15 rad/s yaw correction; explicit turns

@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
-from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+from mjlab.tasks.registry import load_rl_cfg
 from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer
@@ -20,6 +20,7 @@ from thing_learns_to_walk.viewer.viewer import HandVelocityViewer
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", choices=TASKS)
+    parser.add_argument("--hand", choices=("right", "left"), default="right")
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--agent", choices=("trained", "zero", "random"), default="trained")
     parser.add_argument("--viewer", choices=("viser", "native", "none"), default="viser")
@@ -44,7 +45,7 @@ def main():
         parser.error("--num-envs must be positive")
     configure_torch_backends()
     torch.manual_seed(args.seed)
-    cfg = load_env_cfg(args.task, play=True)
+    cfg = TASKS[args.task](num_envs=1, play=True, hand_side=args.hand)
     cfg.seed = args.seed
     cfg.scene.num_envs = args.num_envs
     cfg.commands["twist"].heading_hold = args.heading_hold

@@ -313,7 +313,7 @@ def reset_crab(env, env_ids, joint_noise=0.015, yaw_range=3.14159):
 
 def palm_alignment(env):
     normal = torch.zeros(env.num_envs, 3, device=env.device)
-    normal[:, 1] = 1
+    normal[:, 1] = -1 if env.cfg.hand_side == "left" else 1
     return -quat_apply(env.scene["robot"].data.root_link_quat_w, normal)[:, 2]
 
 

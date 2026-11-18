@@ -60,8 +60,8 @@ def stance_relative_fall(env, offset, nominal_height):
     )
 
 
-def raised_env_cfg(num_envs=4096, play=False):
-    cfg = baseline_env_cfg(num_envs, play, joint_targets=RAISED_Q, initial_root=RAISED_ROOT)
+def raised_env_cfg(num_envs=4096, play=False, *, hand_side="right"):
+    cfg = baseline_env_cfg(num_envs, play, joint_targets=RAISED_Q, initial_root=RAISED_ROOT, hand_side=hand_side)
     reference = cfg.events["reset"].params["reference"]
     # A deliberately tilted nominal pose needs stance-relative attitude limits.
     cfg.terminations["fallen"] = TerminationTermCfg(

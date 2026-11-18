@@ -49,6 +49,19 @@ def test_training_and_play_share_policy_interface(task):
     assert train.commands["twist"].max_linear_speed == 0.05
 
 
+@pytest.mark.parametrize("task", TASKS)
+def test_left_training_and_play_match_but_reject_right_checkpoint(task):
+    train = TASKS[task](num_envs=1, hand_side="left")
+    play = TASKS[task](num_envs=1, play=True, hand_side="left")
+    right = load_env_cfg(task)
+    assert train.hand_side == play.hand_side == "left"
+    validate_interface(policy_interface(train), policy_interface(play))
+    with pytest.raises(ValueError, match="assets_sha256"):
+        validate_interface(policy_interface(train), policy_interface(right))
+    reference = train.events["reset"].params["reference"]
+    assert sum(reference["normal_force_per_finger_n"]) > 0
+
+
 def test_changed_action_scale_or_joint_order_is_rejected():
     cfg = load_env_cfg("WujiHand2-Flat")
     expected = policy_interface(cfg)

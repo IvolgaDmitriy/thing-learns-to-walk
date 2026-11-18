@@ -63,6 +63,9 @@ allowed for explicit fine-tuning; the selected task's rewards still determine
 future training. Raised uses a different settled pose and must load Raised weights.
 Changes to joint order, observation terms, action scale, model assets, actuator
 parameters or timing are rejected even if network dimensions happen to match.
+Left and right models therefore require separate checkpoints. Their internal
+joint and sensor names use the existing `right_` prefix for both sides; the
+selected model and its asset hashes, rather than that prefix, identify the side.
 
 An external heading-hold controller modifies the command only and is an explicit
 play/evaluation option. It is not baked into actor weights. Export and hardware

@@ -88,10 +88,10 @@ class IncrementalPositionActionCfg(mdp.BoundedPositionActionCfg):
         return IncrementalPositionAction(self, env)
 
 
-@lru_cache(maxsize=4)
-def settled_reference(stiffness_scale=STIFFNESS_SCALE, joint_targets=CRAB_Q, initial_root=None):
+@lru_cache(maxsize=8)
+def settled_reference(stiffness_scale=STIFFNESS_SCALE, joint_targets=CRAB_Q, initial_root=None, hand_side="right"):
     """Four-second CPU settle; deterministic reference shared by all environments."""
-    spec = floating_hand_spec(stiffness_scale)
+    spec = floating_hand_spec(stiffness_scale, hand_side)
     add_table(spec)
     spec.option.timestep = 0.002
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
@@ -99,7 +99,7 @@ def settled_reference(stiffness_scale=STIFFNESS_SCALE, joint_targets=CRAB_Q, ini
     data = mujoco.MjData(model)
     if initial_root is None:
         data.qpos[:3] = (0, 0, ROOT_HEIGHT)
-        data.qpos[3:7] = PALM_DOWN
+        data.qpos[3:7] = PALM_DOWN if hand_side == "right" else mirror_root((0, 0, 0, *PALM_DOWN))[3:]
     else:
         data.qpos[:7] = initial_root
     data.qpos[7:] = joint_targets
@@ -142,6 +142,12 @@ def settled_reference(stiffness_scale=STIFFNESS_SCALE, joint_targets=CRAB_Q, ini
         "max_joint_error_rad": float(np.max(np.abs(data.qpos[7:] - joint_targets))),
         "normal_force_per_finger_n": forces.tolist(),
     }
+
+
+def mirror_root(root):
+    """Reflect the world and native palm frames across their respective Y axes."""
+    x, y, z, w, qx, qy, qz = root
+    return (x, -y, z, w, -qx, qy, -qz)
 
 
 class WarmupVelocityCommand(mdp.HandVelocityCommand):

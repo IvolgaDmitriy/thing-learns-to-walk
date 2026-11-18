@@ -2,8 +2,10 @@
 """Shared flat scene and reset configuration for the supported walking tasks."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 import mujoco
+import tyro
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as base
 from mjlab.managers import EventTermCfg, TerminationTermCfg
@@ -19,6 +21,7 @@ from .robot import get_walking_hand_cfg
 @dataclass(kw_only=True)
 class HandVelocityEnvCfg(ManagerBasedRlEnvCfg):
     policy_variant: str = "baseline"
+    hand_side: tyro.conf.Suppress[Literal["right", "left"]] = "right"
 
 
 def add_table(spec):

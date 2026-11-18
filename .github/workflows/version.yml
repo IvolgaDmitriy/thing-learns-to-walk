@@ -1,0 +1,60 @@
+name: Bump version
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version-main
+  queue: max
+
+jobs:
+  bump:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.9"
+      - name: Update version
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          bump=$(python .github/scripts/pr_version.py "$PR_TITLE")
+          if [ "$bump" = none ]; then
+            echo "No version change for PR #$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            if [ -n "$(git log -1 --format=%H --extended-regexp --grep="^Version-Bump-PR: #${PR_NUMBER}$")" ]; then
+              echo "PR #$PR_NUMBER has already been processed" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            uv version --bump "$bump" --no-sync
+            uv lock --check
+            version=$(uv version --short)
+            git add pyproject.toml uv.lock
+            git commit -m "chore: bump version to $version" -m "Version-Bump-PR: #$PR_NUMBER"
+            if git push origin HEAD:main; then
+              echo "Updated version to $version for PR #$PR_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Push failed; retrying against the latest main (attempt $attempt/5)" >&2
+          done
+          echo "Could not update main after five attempts; rerun this workflow after fixing the error." >&2
+          exit 1

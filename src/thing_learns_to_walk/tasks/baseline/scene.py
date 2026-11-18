@@ -18,7 +18,7 @@ from .robot import get_walking_hand_cfg
 
 @dataclass(kw_only=True)
 class HandVelocityEnvCfg(ManagerBasedRlEnvCfg):
-    policy_variant: str = "flat"
+    policy_variant: str = "baseline"
 
 
 def add_table(spec):

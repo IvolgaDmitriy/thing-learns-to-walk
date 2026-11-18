@@ -13,8 +13,8 @@ from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer
 
 from thing_learns_to_walk.runner import HandOnPolicyRunner
-from thing_learns_to_walk.tasks.velocity import TASKS
-from thing_learns_to_walk.tasks.velocity.viewer import HandVelocityViewer
+from thing_learns_to_walk.tasks import TASKS
+from thing_learns_to_walk.viewer.viewer import HandVelocityViewer
 
 
 def main():

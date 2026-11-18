@@ -9,8 +9,8 @@ import torch
 from mjlab.utils.lab_api.math import quat_apply_inverse
 from scipy.spatial import ConvexHull
 
-from . import mdp
-from .locomotion import LiftReward, lift_anneal_scale
+from thing_learns_to_walk.tasks.baseline import mdp
+from thing_learns_to_walk.tasks.baseline.locomotion import LiftReward, lift_anneal_scale
 
 
 class ThumbClearance:

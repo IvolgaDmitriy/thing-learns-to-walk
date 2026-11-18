@@ -4,7 +4,7 @@ from mjlab.scripts.list_envs import list_environments
 
 
 def main():
-    list_environments(keyword="WujiHand2-Velocity-")
+    list_environments(keyword="WujiHand2-")
 
 
 if __name__ == "__main__":

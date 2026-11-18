@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import torch
 
-from thing_learns_to_walk.tasks.velocity.step_contact import StepCycles
-from thing_learns_to_walk.tasks.velocity.thumb import ThumbClearance, ThumbStepCycleCost
+from thing_learns_to_walk.tasks.thumb.rewards import ThumbClearance, ThumbStepCycleCost
+from thing_learns_to_walk.tasks.thumb.step_contact import StepCycles
 
 
 def test_substep_counter_retains_long_flight_followed_by_short_bounce():

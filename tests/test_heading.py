@@ -3,11 +3,11 @@ import math
 
 import torch
 
-from thing_learns_to_walk.tasks.velocity.heading import HeadingHold
+from thing_learns_to_walk.tasks.baseline.heading import HeadingHold
 
 
 def test_partial_command_update_preserves_other_worlds_correction(monkeypatch):
-    from thing_learns_to_walk.tasks.velocity import mdp
+    from thing_learns_to_walk.tasks.baseline import mdp
 
     term = object.__new__(mdp.HandVelocityCommand)
     term._heading_hold = HeadingHold(2, "cpu")
@@ -31,7 +31,7 @@ def test_partial_command_update_preserves_other_worlds_correction(monkeypatch):
 def test_command_reset_defers_reference_capture_until_forward(monkeypatch):
     from mjlab.managers import CommandTerm
 
-    from thing_learns_to_walk.tasks.velocity.mdp import HandVelocityCommand
+    from thing_learns_to_walk.tasks.baseline.mdp import HandVelocityCommand
 
     hold = HeadingHold(2, "cpu")
     command = torch.tensor([[0.04, 0, 0]]).repeat(2, 1)

@@ -26,12 +26,14 @@ manager environment, RSL-RL PPO and mjlab GPU launcher. Standard mjlab `train`
 works with the same tasks and configuration overrides.
 
 ```bash
-uv run --locked walk-train WujiHand2-Velocity-Flat \
-  --gpu-ids 0 --env.scene.num-envs 4096 --agent.seed 42 \
+uv run --locked walk-train WujiHand2-Flat \
+  --gpu-ids '[0]' --env.scene.num-envs 4096 --agent.seed 42 \
   --agent.max-iterations 8000
 ```
 
-Substitute `Thumb` or `Raised` in the task ID for the other presets. Training from
+Use `WujiHand2-Baseline`, `WujiHand2-Thumb` or `WujiHand2-Raised` for the other tasks.
+For commands saved with an older release, replace the `WujiHand2-Velocity-` prefix
+with `WujiHand2-`. The imported checkpoints use the same policy interfaces. Training from
 scratch is supported, but the imported Thumb result came from staged fine-tuning,
 not a fresh run of its final reward configuration.
 
@@ -45,7 +47,7 @@ New checkpoints include the policy interface and parent-checkpoint hash.
 A short execution check, not a walking-quality benchmark:
 
 ```bash
-uv run --locked walk-train WujiHand2-Velocity-Flat \
+uv run --locked walk-train WujiHand2-Flat \
   --env.scene.num-envs 16 --agent.max-iterations 2 --agent.save-interval 1 \
   --agent.run-name smoke --log-root logs/smoke
 ```
@@ -53,7 +55,7 @@ uv run --locked walk-train WujiHand2-Velocity-Flat \
 For a normal resume, mjlab searches inside the selected experiment directory:
 
 ```bash
-uv run --locked walk-train WujiHand2-Velocity-Flat \
+uv run --locked walk-train WujiHand2-Flat \
   --agent.resume True --agent.load-run '<previous-run-directory>' \
   --agent.load-checkpoint 'model_100.pt' --agent.max-iterations 500
 ```
@@ -67,7 +69,7 @@ experiment tree, use the project's additional runner option. It loads weights,
 optimizer, iteration and curriculum state through the same validated mjlab runner:
 
 ```bash
-uv run --locked walk-train WujiHand2-Velocity-Thumb \
+uv run --locked walk-train WujiHand2-Thumb \
   --agent.initial-checkpoint logs/imported/thumb/model_7750.pt \
   --agent.max-iterations 500
 ```
@@ -81,12 +83,12 @@ fine-tuning between them. Raised requires its own stance-compatible weights.
 The default logger is local TensorBoard. For W&B use mjlab's
 `--agent.logger wandb` and `--agent.wandb-project <project>` options after
 configuring your own account; credentials are not stored in this repository.
-Multi-GPU training uses the upstream `--gpu-ids 0 1` flow.
+Multi-GPU training uses the upstream `--gpu-ids '[0]' 1` flow.
 
 ## Play
 
 ```bash
-uv run --locked walk-play WujiHand2-Velocity-Thumb \
+uv run --locked walk-play WujiHand2-Thumb \
   --checkpoint logs/imported/thumb/model_7750.pt --heading-hold
 ```
 
@@ -103,12 +105,12 @@ Report whether it was enabled when comparing policies.
 
 ```bash
 # Finite headless inference and optional video (ffmpeg is installed by uv).
-MUJOCO_GL=egl uv run --locked walk-play WujiHand2-Velocity-Flat \
+MUJOCO_GL=egl uv run --locked walk-play WujiHand2-Flat \
   --checkpoint logs/imported/flat/model_5000.pt \
   --viewer none --steps 500 --command 0.04 0 0 --video logs/videos/flat
 
 # Geometry/control sanity check without a learned policy.
-uv run --locked walk-play WujiHand2-Velocity-Raised --agent zero --viewer none --steps 100
+uv run --locked walk-play WujiHand2-Raised --agent zero --viewer none --steps 100
 ```
 
 `--viewer native` selects MuJoCo's desktop viewer. `--steps` bounds either viewer
@@ -118,7 +120,7 @@ boundary. Fall resets remain active.
 ## Evaluate
 
 ```bash
-uv run --locked walk-evaluate WujiHand2-Velocity-Thumb \
+uv run --locked walk-evaluate WujiHand2-Thumb \
   --checkpoint logs/imported/thumb/model_7750.pt \
   --num-envs-per-command 8 --seconds 30 --seed 43 --speed 0.04 --yaw-rate 0.3 \
   --gait-trace --output logs/evaluation/thumb

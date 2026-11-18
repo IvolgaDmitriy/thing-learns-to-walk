@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 
 from thing_learns_to_walk.assets.wuji_hand2 import model as hand_model
-from thing_learns_to_walk.tasks.velocity.robot import JOINT_NAMES
+from thing_learns_to_walk.tasks.baseline.robot import JOINT_NAMES
 
 
 def test_loader_preserves_native_geometry_in_the_palm_frame():

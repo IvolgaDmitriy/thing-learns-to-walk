@@ -12,7 +12,7 @@ class HandPpoRunnerCfg(RslRlOnPolicyRunnerCfg):
     """Explicit local checkpoint for continuation or staged fine-tuning."""
 
 
-def velocity_ppo_cfg(variant="flat"):
+def velocity_ppo_cfg(variant):
     return HandPpoRunnerCfg(
         actor=RslRlModelCfg(
             hidden_dims=(512, 256, 128),

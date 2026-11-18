@@ -300,30 +300,6 @@ def acceleration_cost(env):
     return env.scene["robot"].data.joint_acc.square().sum(-1)
 
 
-def stand_motion_cost(env):
-    """Settle joints on an exact stop command without imposing a fixed posture."""
-    stopped = env.command_manager.get_command("twist").abs().amax(-1) <= 1e-6
-    return env.scene["robot"].data.joint_vel.square().mean(-1) * stopped
-
-
-class NormalizedEffortCost:
-    """Price each actuator's load relative to its own unchanged XML effort cap."""
-
-    def __init__(self, cfg, env):
-        ids = env.scene["robot"].data.indexing.ctrl_ids.cpu().numpy()
-        model = env.sim.mj_model
-        caps = np.abs(model.actuator_forcerange[ids]).max(axis=-1)
-        if not model.actuator_forcelimited[ids].all() or not np.isfinite(caps).all() or not (caps > 0).all():
-            raise ValueError("Normalized effort needs finite positive actuator force limits")
-        self.caps = torch.tensor(caps, device=env.device, dtype=torch.float32)
-
-    def reset(self, env_ids=None):
-        pass
-
-    def __call__(self, env):
-        return (env.scene["robot"].data.actuator_force / self.caps).square().sum(-1)
-
-
 def action_rate(env):
     return (env.action_manager.action - env.action_manager.prev_action).square().sum(-1)
 

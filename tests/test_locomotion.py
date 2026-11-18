@@ -4,9 +4,10 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 
-from thing_learns_to_walk.tasks.velocity.locomotion import (
+from thing_learns_to_walk.tasks.baseline.locomotion import (
     FIVE_CONTACT_Q,
     STIFFNESS_SCALE,
     FilteredPositionActuator,
@@ -17,13 +18,14 @@ from thing_learns_to_walk.tasks.velocity.locomotion import (
     settled_reference,
     tip_kinematics,
 )
-from thing_learns_to_walk.tasks.velocity.robot import floating_hand_spec
+from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
+from thing_learns_to_walk.tasks.flat import refined_rewards as flat_rewards
+from thing_learns_to_walk.tasks.thumb import refined_rewards as thumb_rewards
 
 
-def test_effort_cost_accounts_for_each_motor_limit_and_sign():
-    from thing_learns_to_walk.tasks.velocity.locomotion import NormalizedEffortCost
-
-    term = object.__new__(NormalizedEffortCost)
+@pytest.mark.parametrize("rewards", [flat_rewards, thumb_rewards])
+def test_effort_cost_accounts_for_each_motor_limit_and_sign(rewards):
+    term = object.__new__(rewards.NormalizedEffortCost)
     term.caps = torch.tensor([0.2, 2.0])
     force = torch.tensor([[0.2, 1.0], [-0.1, -1.0]])
     env = SimpleNamespace(scene={"robot": SimpleNamespace(data=SimpleNamespace(actuator_force=force))})
@@ -33,22 +35,21 @@ def test_effort_cost_accounts_for_each_motor_limit_and_sign():
     torch.testing.assert_close(term(env), torch.tensor([1.25, 0.5]))
 
 
-def test_stand_motion_penalty_does_not_suppress_small_motion_commands():
-    from thing_learns_to_walk.tasks.velocity.locomotion import stand_motion_cost
-
+@pytest.mark.parametrize("rewards", [flat_rewards, thumb_rewards])
+def test_stand_motion_penalty_does_not_suppress_small_motion_commands(rewards):
     command = torch.tensor([[0.0, 0.0, 0.0], [0.001, 0.0, 0.0], [0.0, 0.0, 0.001], [0.0, -0.03, 0.0]])
     velocity = torch.ones(4, 20)
     env = SimpleNamespace(
         command_manager=SimpleNamespace(get_command=lambda _: command),
         scene={"robot": SimpleNamespace(data=SimpleNamespace(joint_vel=velocity))},
     )
-    torch.testing.assert_close(stand_motion_cost(env), torch.tensor([1.0, 0.0, 0.0, 0.0]))
+    torch.testing.assert_close(rewards.stand_motion_cost(env), torch.tensor([1.0, 0.0, 0.0, 0.0]))
     velocity[0] = 0
-    assert not stand_motion_cost(env).any()
+    assert not rewards.stand_motion_cost(env).any()
 
 
 def test_tracking_kernel_rejects_zero_progress_recoil_reward():
-    from thing_learns_to_walk.tasks.velocity.locomotion import tracking_score
+    from thing_learns_to_walk.tasks.baseline.locomotion import tracking_score
 
     # Command -0.04: 80% at target, 20% recoiling at +0.16 => zero net motion.
     velocity = torch.tensor([-0.04] * 8 + [0.16] * 2)
@@ -64,7 +65,7 @@ def test_tracking_kernel_rejects_zero_progress_recoil_reward():
 
 
 def test_lift_hold_preserves_reward_without_freezing_global_curriculum(monkeypatch):
-    from thing_learns_to_walk.tasks.velocity import locomotion as eth
+    from thing_learns_to_walk.tasks.baseline import locomotion as eth
 
     command = torch.tensor([[0.04, 0.0, 0.0]])
     env = SimpleNamespace(
@@ -96,7 +97,7 @@ def test_lift_hold_preserves_reward_without_freezing_global_curriculum(monkeypat
 def test_raised_stance_uses_nominal_attitude_independent_of_heading():
     from mjlab.utils.lab_api.math import quat_from_euler_xyz, quat_mul
 
-    from thing_learns_to_walk.tasks.velocity.env_cfgs import raised_env_cfg, stance_relative_fall
+    from thing_learns_to_walk.tasks.raised.env_cfg import raised_env_cfg, stance_relative_fall
 
     reference = raised_env_cfg().events["reset"].params["reference"]
     nominal = torch.tensor(reference["root"][3:]).repeat(3, 1)
@@ -133,7 +134,7 @@ def test_calibration_is_explicit_and_preserves_mass_and_effort_caps():
     np.testing.assert_equal(stock.actuator_forcerange, stiff.actuator_forcerange)
     np.testing.assert_allclose(stiff.actuator_gainprm[:, 0], STIFFNESS_SCALE * stock.actuator_gainprm[:, 0])
     assert settled_reference()["max_joint_error_rad"] < 0.02
-    from thing_learns_to_walk.tasks.velocity.env_cfgs import flat_env_cfg
+    from thing_learns_to_walk.tasks.flat.env_cfg import flat_env_cfg
 
     cfg = flat_env_cfg()
     assert cfg.decimation * cfg.sim.mujoco.timestep == 0.02
@@ -241,3 +242,33 @@ def test_rigid_body_motion_is_not_finger_lift():
     assert not reward.z[0].any() and not reward.contact_seen[0].any()
     assert reward.phase[0] == 0
     assert reward.z[1].eq(1).all() and reward.contact_seen[1].all()
+
+
+def test_variants_build_independent_stance_and_reward_configs():
+    from thing_learns_to_walk.tasks.baseline.env_cfg import baseline_env_cfg
+    from thing_learns_to_walk.tasks.flat.env_cfg import flat_env_cfg
+    from thing_learns_to_walk.tasks.thumb.env_cfg import thumb_env_cfg
+
+    baseline = baseline_env_cfg()
+    flat = flat_env_cfg()
+    thumb = thumb_env_cfg()
+    flat.events["reset"].params["reference"]["footprint"][0][0] += 1
+    assert baseline.events["reset"].params["reference"]["footprint"] == thumb.rewards["footprint"].params["reference"]
+    assert flat.rewards["footprint"].params["reference"] != baseline.rewards["footprint"].params["reference"]
+    assert "kernel" not in baseline.rewards["track_xy"].params
+    assert "stand_motion" not in baseline.rewards
+    assert flat.rewards["stand_motion"].weight == -0.3
+    assert thumb.rewards["stand_motion"].weight == -1.2
+
+
+def test_flat_and_thumb_keep_independent_reward_implementations(monkeypatch):
+    from thing_learns_to_walk.tasks.flat.env_cfg import flat_env_cfg
+    from thing_learns_to_walk.tasks.thumb.env_cfg import thumb_env_cfg
+
+    def flat_stop_cost(env):
+        return None
+
+    monkeypatch.setattr(flat_rewards, "stand_motion_cost", flat_stop_cost)
+    assert flat_env_cfg().rewards["stand_motion"].func is flat_stop_cost
+    assert thumb_env_cfg().rewards["stand_motion"].func is thumb_rewards.stand_motion_cost
+    assert flat_rewards.NormalizedEffortCost is not thumb_rewards.NormalizedEffortCost

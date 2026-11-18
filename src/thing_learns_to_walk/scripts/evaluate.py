@@ -14,7 +14,8 @@ from mjlab.utils.lab_api.math import quat_apply, quat_apply_inverse, quat_mul
 
 from thing_learns_to_walk.policy import file_sha256
 from thing_learns_to_walk.runner import HandOnPolicyRunner
-from thing_learns_to_walk.tasks.velocity import TASKS, mdp
+from thing_learns_to_walk.tasks import TASKS
+from thing_learns_to_walk.tasks.baseline import mdp
 
 COMMANDS = (
     (0.0, 0.0, 0.0),
@@ -113,7 +114,7 @@ def main():
             [],
         )
         if args.gait_trace:
-            from thing_learns_to_walk.tasks.velocity.diagnostics import ControlTrace
+            from thing_learns_to_walk.diagnostics.diagnostics import ControlTrace
 
             control_trace = ControlTrace(env, duration_s=args.seconds, command_groups=7)
             site_ids, _ = env.scene["robot"].find_sites("right_finger[1-5]_tip")
@@ -216,7 +217,7 @@ def main():
 
         gait_summary = {}
         if args.gait_trace:
-            from thing_learns_to_walk.tasks.velocity.gait_metrics import summarize_gait
+            from thing_learns_to_walk.diagnostics.gait_metrics import summarize_gait
 
             def trace_array(values, shape, dtype=np.float32):
                 return torch.stack(values).cpu().numpy() if values else np.empty(shape, dtype=dtype)

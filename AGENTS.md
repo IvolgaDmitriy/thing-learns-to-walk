@@ -20,6 +20,8 @@ from reinforcement learning in simulation to deployment on the real hand.
 
 ## Simulation, training, and deployment
 
+- Keep `tasks/baseline/` fixed when adding experiments. Build each variant from
+  a fresh `baseline_env_cfg()` and keep its changes in its own task directory.
 - Prefer mjlab's existing task, configuration, manager, and runner mechanisms
   over parallel infrastructure or task-specific training loops.
 - Once introduced, use the project's supported training and playback entry

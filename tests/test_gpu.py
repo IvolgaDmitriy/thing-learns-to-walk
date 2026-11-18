@@ -26,7 +26,7 @@ def test_imported_policy_rolls_out_on_cuda(variant):
     wp.init()
     if not wp.is_cuda_available():
         pytest.skip("Warp CUDA unavailable")
-    task = f"WujiHand2-Velocity-{variant.capitalize()}"
+    task = f"WujiHand2-{variant.capitalize()}"
     manifest = json.loads(manifest_path.read_text())
     checkpoint = manifest_path.parent / manifest["checkpoint"]
     cfg = load_env_cfg(task, play=True)

@@ -3,7 +3,7 @@
 Reinforcement learning for **WujiHand 2** locomotion with
 [mjlab](https://github.com/mujocolab/mjlab), inspired by
 [Fingers as Legs](https://arxiv.org/abs/2609.17172).
-Three velocity-tracking tasks with training, interactive playback and evaluation.
+A velocity-tracking baseline and three trained variants with training, interactive playback and evaluation.
 
 | Flat | Thumb | Raised |
 | --- | --- | --- |
@@ -15,8 +15,8 @@ Three velocity-tracking tasks with training, interactive playback and evaluation
 ```bash
 uv sync --locked
 uv run --locked walk-list
-uv run --locked walk-train WujiHand2-Velocity-Flat --env.scene.num-envs 4096
-uv run --locked walk-play WujiHand2-Velocity-Flat --checkpoint path/to/model.pt --heading-hold
+uv run --locked walk-train WujiHand2-Flat --env.scene.num-envs 4096
+uv run --locked walk-play WujiHand2-Flat --checkpoint path/to/model.pt --heading-hold
 ```
 
 Task configurations and rewards are detailed in [Tasks and rewards](docs/tasks.md).

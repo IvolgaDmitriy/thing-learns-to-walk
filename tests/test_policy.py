@@ -8,20 +8,26 @@ import pytest
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 from thing_learns_to_walk.policy import checkpoint_interface, file_sha256, policy_interface, validate_interface
-from thing_learns_to_walk.tasks.velocity import TASKS
-from thing_learns_to_walk.tasks.velocity.robot import floating_hand_spec
+from thing_learns_to_walk.tasks import TASKS
+from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
 
 
-def test_only_three_hand_tasks_are_registered():
-    assert {task for task in list_tasks() if task.startswith("WujiHand2")} == set(TASKS)
+def test_all_four_hand_tasks_are_registered():
+    assert {task for task in list_tasks() if task.startswith("WujiHand2")} == {
+        "WujiHand2-Baseline",
+        "WujiHand2-Flat",
+        "WujiHand2-Thumb",
+        "WujiHand2-Raised",
+    }
 
 
 def test_flat_and_thumb_share_an_interface_and_raised_requires_its_own_weights():
     interfaces = {name: policy_interface(load_env_cfg(name)) for name in TASKS}
-    flat, thumb, raised = interfaces.values()
-    validate_interface(flat, thumb)
+    flat = interfaces["WujiHand2-Flat"]
+    validate_interface(flat, interfaces["WujiHand2-Baseline"])
+    validate_interface(flat, interfaces["WujiHand2-Thumb"])
     with pytest.raises(ValueError, match="root_pose"):
-        validate_interface(flat, raised)
+        validate_interface(flat, interfaces["WujiHand2-Raised"])
 
 
 @pytest.mark.parametrize("task", TASKS)
@@ -44,7 +50,7 @@ def test_training_and_play_share_policy_interface(task):
 
 
 def test_changed_action_scale_or_joint_order_is_rejected():
-    cfg = load_env_cfg("WujiHand2-Velocity-Flat")
+    cfg = load_env_cfg("WujiHand2-Flat")
     expected = policy_interface(cfg)
     cfg.actions["joint_pos"].scale *= 2
     with pytest.raises(ValueError, match="actions"):
@@ -56,7 +62,7 @@ def test_changed_action_scale_or_joint_order_is_rejected():
 
 
 def test_changed_stiffness_is_rejected_even_with_the_same_initial_pose():
-    cfg = load_env_cfg("WujiHand2-Velocity-Flat")
+    cfg = load_env_cfg("WujiHand2-Flat")
     expected = policy_interface(cfg)
     cfg.scene.entities["robot"].spec_fn = partial(floating_hand_spec, stiffness_scale=1.0)
     with pytest.raises(ValueError, match="spec_parameters"):

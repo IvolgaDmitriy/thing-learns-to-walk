@@ -4,7 +4,7 @@
 import numpy as np
 import torch
 
-from . import mdp
+from thing_learns_to_walk.tasks.baseline import mdp
 
 
 def derivative(values, times):

@@ -10,9 +10,10 @@ calibration, hardware experiments, fall recovery or manipulation tasks.
 
 | Task | Behavior/configuration | Origin |
 | --- | --- | --- |
-| `WujiHand2-Velocity-Flat` | Five-contact nominal stance, robust velocity tracking and quiet stopping | ETH5 Refined / refine-v3, selected iteration 5000 |
-| `WujiHand2-Velocity-Thumb` | Flat plus thumb clearance, load transfer, physics-rate step counting and stronger stop penalty | Thumb V6, selected iteration 7750 |
-| `WujiHand2-Velocity-Raised` | Separate nominal wrist height 12 cm / pitch 30°, attitude limits relative to that stance | Raised, selected iteration 1599 |
+| `WujiHand2-Baseline` | Five-contact nominal stance, Gaussian tracking and lift annealing | Common configuration from which each variant is built |
+| `WujiHand2-Flat` | Five-contact nominal stance, robust velocity tracking and quiet stopping | ETH5 Refined / refine-v3, selected iteration 5000 |
+| `WujiHand2-Thumb` | Flat plus thumb clearance, load transfer, physics-rate step counting and stronger stop penalty | Thumb V6, selected iteration 7750 |
+| `WujiHand2-Raised` | Separate nominal wrist height 12 cm / pitch 30°, attitude limits relative to that stance | Raised, selected iteration 1599 |
 
 Flat and Thumb use the same model, nominal pose, actor observations and incremental
 action mapping. Their rewards differ. Raised retains its original reward settings
@@ -32,18 +33,25 @@ yaw width 0.15 rad/s, a frozen lift-annealing reference at step 24,000, normaliz
 motor effort and a stop motion penalty. Thumb preserves those terms, with stronger
 stop regularization and additional thumb objectives. Raised uses the original
 Gaussian tracking and lift annealing; it intentionally remains a distinct control.
-The exact weights and parameters are in `env_cfgs.py`, and every new run records
-the resolved configuration.
+Each task directory contains its environment configuration. Every new run records
+the resolved weights and parameters.
 
 ## Implementation
 
-- `assets/wuji_hand2/`: vendored right-hand XML/meshes and strict name adaptation.
-- `tasks/velocity/robot.py`, `scene.py`: floating hand, physical limits and plane.
-- `locomotion.py`, `mdp.py`, `thumb.py`, `step_contact.py`: actuator/action state,
-  commands, rewards, resets and physics-rate contact accounting.
-- `env_cfgs.py`, `rl_cfg.py`, `__init__.py`: three final presets and mjlab registration.
-- `runner.py`, `policy.py`: mjlab runner extension for compatibility and provenance.
-- `scripts/`: upstream training CLI, interactive/finite playback and batch evaluation.
+Each task starts from a fresh `baseline_env_cfg()`. Keep Baseline fixed when adding
+experiments and apply each variant's changes in its own directory.
+
+- `tasks/baseline/` defines the hand model, reference scene, MDP terms, and PPO configuration.
+- `tasks/flat/` applies its own refined tracking, effort and stop rewards.
+- `tasks/thumb/` applies its own tracking, effort and stop rewards, thumb rewards,
+  and physics-rate contact sensing.
+- `tasks/raised/` supplies the raised pose and its fall termination.
+- `viewer/` contains the interactive viewer and joysticks.
+- `diagnostics/` contains control and gait analysis.
+- `tasks/__init__.py` registers the four tasks with mjlab.
+- `assets/wuji_hand2/` contains the right-hand XML and meshes.
+- `runner.py` and `policy.py` validate checkpoint compatibility and record provenance.
+- `scripts/` contains the training, playback and evaluation entry points.
 
 There is no task-specific PPO loop. The policy architecture is an ELU MLP with
 512/256/128 hidden units and observation normalization, trained with RSL-RL PPO.

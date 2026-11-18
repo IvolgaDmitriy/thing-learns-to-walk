@@ -160,7 +160,7 @@ class HandVelocityCommand(CommandTerm):
         )
 
     def create_gui(self, name, server, get_env_idx, on_change=None, request_action=None):
-        from .joystick import JoystickPads
+        from thing_learns_to_walk.viewer.joystick import JoystickPads
 
         with server.gui.add_folder(f"{name.capitalize()} joystick"):
             server.gui.add_markdown(

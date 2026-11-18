@@ -5,7 +5,7 @@ import torch
 
 
 def test_command_sampler():
-    from thing_learns_to_walk.tasks.velocity.mdp import HandVelocityCommandCfg
+    from thing_learns_to_walk.tasks.baseline.mdp import HandVelocityCommandCfg
 
     env = SimpleNamespace(num_envs=256, device="cpu", step_dt=0.01)
     cfg = HandVelocityCommandCfg(resampling_time_range=(3.0, 6.0), stand_fraction=0.0)
@@ -23,7 +23,7 @@ def test_command_sampler():
 
 
 def test_fixed_command_survives_resample():
-    from thing_learns_to_walk.tasks.velocity.mdp import HandVelocityCommandCfg
+    from thing_learns_to_walk.tasks.baseline.mdp import HandVelocityCommandCfg
 
     env = SimpleNamespace(num_envs=3, device="cpu", step_dt=0.01)
     cfg = HandVelocityCommandCfg(resampling_time_range=(3.0, 6.0), fixed_command=(0.012, -0.006, 0.12))
@@ -38,7 +38,7 @@ def test_fixed_command_survives_resample():
 def test_manual_command_bounds_and_persistence():
     import pytest
 
-    from thing_learns_to_walk.tasks.velocity.mdp import HandVelocityCommandCfg
+    from thing_learns_to_walk.tasks.baseline.mdp import HandVelocityCommandCfg
 
     env = SimpleNamespace(num_envs=3, device="cpu", step_dt=0.01)
     command = HandVelocityCommandCfg(resampling_time_range=(4.0, 8.0), fixed_command=(0.0, 0.0, 0.0)).build(env)

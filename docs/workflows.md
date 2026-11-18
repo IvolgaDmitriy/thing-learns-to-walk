@@ -158,6 +158,20 @@ embedded interface metadata nor a verified sidecar is rejected.
 
 ## Development
 
+CI runs Ruff and checks formatting using only the locked development dependencies.
+Pull requests into `main` also require a conventional title: `fix`, `perf`, and
+`refactor` select a patch version; `feat` selects a minor version; `docs`, `test`,
+`ci`, `build`, and `chore` leave the version unchanged. An exclamation mark before
+the colon, as in `feat(policy)!: change the interface`, selects a major version.
+An optional scope is supported, for example `fix(train): correct a setting`.
+
+After a pull request is merged into `main`, the version workflow updates
+`pyproject.toml` and `uv.lock` in a separate commit when needed. It requires
+permission to push to `main`; branch protection must allow that commit. Merge
+`main` back into `dev` before preparing the next release. Tags and GitHub releases
+are created manually. The first release already has version `0.1.0`: use a
+`chore:` title for its PR and tag the merged commit `v0.1.0`.
+
 ```bash
 uv run --locked ruff check .
 uv run --locked ruff format --check .

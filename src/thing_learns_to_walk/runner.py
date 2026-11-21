@@ -69,6 +69,8 @@ class HandOnPolicyRunner(MjlabOnPolicyRunner):
 
     def learn(self, num_learning_iterations, init_at_random_ep_len=False):
         try:
+            if self.env.unwrapped.cfg.hand_side != "right":
+                raise ValueError("Policies must be trained on the right hand; use the hand adapter for left playback")
             return super().learn(num_learning_iterations, init_at_random_ep_len)
         except BaseException:
             self.env.close()

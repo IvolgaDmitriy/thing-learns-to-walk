@@ -49,7 +49,9 @@ experiments and apply each variant's changes in its own directory.
 - `viewer/` contains the interactive viewer and joysticks.
 - `diagnostics/` contains control and gait analysis.
 - `tasks/__init__.py` registers the four tasks with mjlab.
-- `assets/wuji_hand2/` contains the right-hand XML and meshes.
+- `assets/wuji_hand2/` contains the native right/left XMLs and meshes; training uses the right model.
+- `hand_adapter.py` converts raw left-hand actor input and policy actions without task dependencies.
+- `playback.py` builds either physical hand around the canonical right policy interface.
 - `runner.py` and `policy.py` validate checkpoint compatibility and record provenance.
 - `scripts/` contains the training, playback and evaluation entry points.
 

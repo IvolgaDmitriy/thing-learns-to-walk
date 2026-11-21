@@ -12,7 +12,7 @@ from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer
 
-from thing_learns_to_walk.runner import HandOnPolicyRunner
+from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
 from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.viewer.viewer import HandVelocityViewer
 
@@ -45,11 +45,11 @@ def main():
         parser.error("--num-envs must be positive")
     configure_torch_backends()
     torch.manual_seed(args.seed)
-    cfg = TASKS[args.task](num_envs=1, play=True, hand_side=args.hand)
-    cfg.seed = args.seed
-    cfg.scene.num_envs = args.num_envs
-    cfg.commands["twist"].heading_hold = args.heading_hold
-    cfg.commands["twist"].debug_vis = args.viewer != "none"
+    right_cfg = TASKS[args.task](num_envs=args.num_envs, play=True)
+    right_cfg.seed = args.seed
+    right_cfg.commands["twist"].heading_hold = args.heading_hold
+    right_cfg.commands["twist"].debug_vis = args.viewer != "none"
+    cfg = play_env_cfg(right_cfg, args.hand)
     agent = load_rl_cfg(args.task)
     env = ManagerBasedRlEnv(cfg, device=args.device, render_mode="rgb_array" if args.video else None)
     viewer = None
@@ -69,7 +69,7 @@ def main():
             )
         wrapped = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
         if args.agent == "trained":
-            runner = HandOnPolicyRunner(wrapped, asdict(agent), device=args.device)
+            runner = HandPlaybackRunner(wrapped, asdict(agent), right_cfg, device=args.device)
             runner.load(str(args.checkpoint), load_cfg={"actor": True}, map_location=args.device)
             policy = runner.get_inference_policy(device=args.device)
         else:

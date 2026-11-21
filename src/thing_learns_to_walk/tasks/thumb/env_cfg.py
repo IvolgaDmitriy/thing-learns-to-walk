@@ -13,8 +13,8 @@ from .rewards import ThumbClearanceLiftReward, ThumbCycleUnloadingCost, ThumbSte
 from .step_contact import StepContactSensorCfg
 
 
-def thumb_env_cfg(num_envs=4096, play=False, *, hand_side="right"):
-    cfg = baseline_env_cfg(num_envs, play, hand_side=hand_side)
+def thumb_env_cfg(num_envs=4096, play=False):
+    cfg = baseline_env_cfg(num_envs, play)
     cfg.policy_variant = "thumb"
     apply_refined_rewards(cfg, stand_motion_weight=-1.2)
     cfg.scene.sensors = tuple(

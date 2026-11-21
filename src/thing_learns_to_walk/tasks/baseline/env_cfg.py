@@ -23,7 +23,6 @@ from .locomotion import (
     direction_cost,
     fallen,
     footprint_cost,
-    mirror_root,
     non_tip_contact,
     privileged_state,
     reset_stance,
@@ -36,21 +35,11 @@ from .robot import JOINT_NAMES, floating_hand_spec
 from .scene import base_env_cfg
 
 
-def baseline_env_cfg(num_envs=4096, play=False, *, joint_targets=FIVE_CONTACT_Q, initial_root=None, hand_side="right"):
-    if hand_side not in ("right", "left"):
-        raise ValueError(f"Unknown hand side: {hand_side}")
+def baseline_env_cfg(num_envs=4096, play=False, *, joint_targets=FIVE_CONTACT_Q, initial_root=None):
     cfg = base_env_cfg(num_envs, play)
-    cfg.hand_side = hand_side
-    if hand_side == "left" and initial_root is not None:
-        initial_root = mirror_root(initial_root)
-    reference = copy.deepcopy(
-        settled_reference(joint_targets=joint_targets, initial_root=initial_root, hand_side=hand_side)
-    )
+    reference = copy.deepcopy(settled_reference(joint_targets=joint_targets, initial_root=initial_root))
     robot = cfg.scene.entities["robot"]
-    kwargs = {"stiffness_scale": STIFFNESS_SCALE}
-    if hand_side == "left":
-        kwargs["hand_side"] = hand_side
-    robot.spec_fn = partial(floating_hand_spec, **kwargs)
+    robot.spec_fn = partial(floating_hand_spec, stiffness_scale=STIFFNESS_SCALE)
     robot.init_state.pos = tuple(reference["root"][:3])
     robot.init_state.rot = tuple(reference["root"][3:])
     robot.init_state.joint_pos = dict(zip(JOINT_NAMES, joint_targets, strict=True))

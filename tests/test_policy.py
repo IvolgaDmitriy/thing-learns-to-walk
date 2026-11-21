@@ -7,6 +7,7 @@ from functools import partial
 import pytest
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
+from thing_learns_to_walk.playback import play_env_cfg
 from thing_learns_to_walk.policy import checkpoint_interface, file_sha256, policy_interface, validate_interface
 from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
@@ -50,16 +51,22 @@ def test_training_and_play_share_policy_interface(task):
 
 
 @pytest.mark.parametrize("task", TASKS)
-def test_left_training_and_play_match_but_reject_right_checkpoint(task):
-    train = TASKS[task](num_envs=1, hand_side="left")
-    play = TASKS[task](num_envs=1, play=True, hand_side="left")
-    right = load_env_cfg(task)
-    assert train.hand_side == play.hand_side == "left"
-    validate_interface(policy_interface(train), policy_interface(play))
+def test_task_factories_train_only_right_and_playback_selects_physical_hand(task):
+    with pytest.raises(TypeError, match="hand_side"):
+        TASKS[task](num_envs=1, hand_side="left")
+    right = TASKS[task](num_envs=1, play=True)
+    before = policy_interface(right)
+    left = play_env_cfg(right, "left")
+    assert right.hand_side == "right" and left.hand_side == "left"
+    validate_interface(before, policy_interface(right))
+    validate_interface(before, policy_interface(play_env_cfg(right)))
+    # A raw left model is incompatible. Only the explicit playback adapter may
+    # bridge it; the ordinary training runner still rejects these weights.
     with pytest.raises(ValueError, match="assets_sha256"):
-        validate_interface(policy_interface(train), policy_interface(right))
-    reference = train.events["reset"].params["reference"]
-    assert sum(reference["normal_force_per_finger_n"]) > 0
+        validate_interface(before, policy_interface(left))
+    assert (
+        left.events["reset"].params["reference"]["joint_pos"] == right.events["reset"].params["reference"]["joint_pos"]
+    )
 
 
 def test_changed_action_scale_or_joint_order_is_rejected():

@@ -1,21 +1,27 @@
 """Check the walking loader against the original MIT-licensed robot description."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import mujoco
 import numpy as np
+import pytest
+import torch
 
 from thing_learns_to_walk.assets.wuji_hand2 import model as hand_model
-from thing_learns_to_walk.tasks.baseline.robot import JOINT_NAMES
+from thing_learns_to_walk.tasks.baseline.locomotion import mirror_root
+from thing_learns_to_walk.tasks.baseline.mdp import palm_alignment
+from thing_learns_to_walk.tasks.baseline.robot import JOINT_NAMES, PALM_DOWN
 
 
-def test_loader_preserves_native_geometry_in_the_palm_frame():
-    native = mujoco.MjModel.from_xml_path(str(Path(hand_model.__file__).parent / "mjcf/right.xml"))
-    walking = hand_model.load_spec().compile()
+@pytest.mark.parametrize("hand_side", ["right", "left"])
+def test_loader_preserves_native_geometry_in_the_palm_frame(hand_side):
+    native = mujoco.MjModel.from_xml_path(str(Path(hand_model.__file__).parent / f"mjcf/{hand_side}.xml"))
+    walking = hand_model.load_spec(hand_side).compile()
     source, result = mujoco.MjData(native), mujoco.MjData(walking)
     mujoco.mj_forward(native, source)
     mujoco.mj_forward(walking, result)
-    wrist = native.body("r_wrist").id
+    wrist = native.body(f"{hand_side[0]}_wrist").id
     origin, rotation = source.xpos[wrist], source.xmat[wrist].reshape(3, 3)
 
     def geoms(model):
@@ -44,8 +50,9 @@ def test_loader_preserves_native_geometry_in_the_palm_frame():
     assert walking.body("right_palm_link").parentid == 0
 
 
-def test_loader_keeps_policy_joint_and_sensor_names():
-    model = hand_model.load_spec().compile()
+@pytest.mark.parametrize("hand_side", ["right", "left"])
+def test_loader_keeps_policy_joint_and_sensor_names(hand_side):
+    model = hand_model.load_spec(hand_side).compile()
     assert tuple(model.joint(index).name for index in range(model.njnt)) == JOINT_NAMES
     assert tuple(model.actuator(index).name for index in range(model.nu)) == tuple(
         f"{name}_actuator" for name in JOINT_NAMES
@@ -54,3 +61,26 @@ def test_loader_keeps_policy_joint_and_sensor_names():
     assert model.nsite == 6
     for finger in range(1, 6):
         assert model.site(f"right_finger{finger}_tip").id >= 0
+
+
+def test_left_and_right_have_equal_joint_and_motor_limits():
+    left, right = (hand_model.load_spec(side).compile() for side in ("left", "right"))
+    for field in (
+        "body_mass",
+        "jnt_range",
+        "jnt_actfrcrange",
+        "actuator_ctrlrange",
+        "actuator_forcerange",
+        "actuator_gainprm",
+        "actuator_biasprm",
+        "dof_armature",
+        "dof_damping",
+    ):
+        np.testing.assert_array_equal(getattr(left, field), getattr(right, field))
+
+
+def test_mirrored_palm_down_poses_are_both_upright():
+    for side, quat in (("right", PALM_DOWN), ("left", mirror_root((0, 0, 0, *PALM_DOWN))[3:])):
+        robot = SimpleNamespace(data=SimpleNamespace(root_link_quat_w=torch.tensor([quat])))
+        env = SimpleNamespace(num_envs=1, device="cpu", cfg=SimpleNamespace(hand_side=side), scene={"robot": robot})
+        torch.testing.assert_close(palm_alignment(env), torch.ones(1))

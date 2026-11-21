@@ -44,7 +44,9 @@ def policy_interface(cfg) -> dict:
     asset_root = Path(__file__).parent / "assets/wuji_hand2"
     assets = {
         str(path.relative_to(asset_root)): file_sha256(path)
-        for path in sorted(asset_root.rglob("*"))
+        for path in sorted(
+            [asset_root / f"mjcf/{cfg.hand_side}.xml", *(asset_root / f"meshes/{cfg.hand_side}").iterdir()]
+        )
         if path.suffix in {".xml", ".stl", ".STL"}
     }
     return {

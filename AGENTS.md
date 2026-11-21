@@ -26,6 +26,9 @@ from reinforcement learning in simulation to deployment on the real hand.
   over parallel infrastructure or task-specific training loops.
 - Once introduced, use the project's supported training and playback entry
   points and configuration flow. Keep task configuration reusable across them.
+- Train policies only on the right hand. Select the physical side in playback;
+  keep left-hand conversion at the raw actor boundary in `hand_adapter.py`, before
+  the frozen normalizer. Do not introduce separate left-training task configs.
 - Keep hardware I/O separate from simulation and training. Deployment should
   consume a policy without requiring the training runner.
 - Treat joint ordering, coordinate frames, units, observation and action
@@ -55,6 +58,21 @@ from reinforcement learning in simulation to deployment on the real hand.
 - For policy export or deployment changes, check interface compatibility and
   inference behavior in simulation or a dry run before hardware execution.
   Simulation results do not establish real hardware performance.
+
+Verified development commands:
+
+```bash
+uv run --locked walk-list
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked pytest -m 'not gpu'
+uv run --locked pytest tests/test_gpu.py
+```
+
+GPU tests require CUDA in both Torch and Warp and the local imported checkpoints;
+they skip when those prerequisites are missing. Use `walk-train` for right-hand
+training and `walk-play --hand right` or `walk-play --hand left` for playback of
+the same right-trained checkpoint.
 
 ## Documentation
 

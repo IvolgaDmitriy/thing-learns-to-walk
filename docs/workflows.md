@@ -32,6 +32,10 @@ uv run --locked walk-train WujiHand2-Flat \
 ```
 
 Use `WujiHand2-Baseline`, `WujiHand2-Thumb` or `WujiHand2-Raised` for the other tasks.
+Training always uses the right hand, through both `walk-train` and mjlab's generic
+`train` entry point. There is no training `--hand` option. Use the same right-hand
+checkpoint for either physical hand during playback; no left-hand fine-tuning
+or separate normalization statistics are needed.
 For commands saved with an older release, replace the `WujiHand2-Velocity-` prefix
 with `WujiHand2-`. The imported checkpoints use the same policy interfaces. Training from
 scratch is supported, but the imported Thumb result came from staged fine-tuning,
@@ -97,6 +101,22 @@ right joystick controls yaw. Commands remain held after release and reset;
 reset both sticks to stop. Use `--viser-port`, `--joystick-port` and
 `--viser-host` to configure the servers. For remote playback forward both ports:
 `ssh -L 8080:localhost:8080 -L 8081:localhost:8081 <host>`.
+
+Select the physical hand with `--hand right` (default) or `--hand left`. Both
+load the same right-trained checkpoint. Left playback reflects the right task's
+initial stance and uses an observation/action adapter around the frozen actor,
+including its original normalizer. This works with all four tasks and the imported
+Flat, Thumb and Raised checkpoints. Left-trained checkpoints from the previous
+workflow are incompatible. `walk-evaluate` currently uses the right hand.
+
+```bash
+uv run --locked walk-play WujiHand2-Thumb --hand left \
+  --checkpoint logs/imported/thumb/model_7750.pt --heading-hold
+```
+
+Joystick and `--command` values describe the selected hand's physical heading
+frame: positive lateral velocity is left and positive yaw is counterclockwise on
+both hands. The adapter handles conversion to the policy's right-hand frame.
 
 Heading hold is an optional external command controller. It captures heading on
 entry into translation and adds at most 0.15 rad/s yaw correction; explicit turns
@@ -180,6 +200,9 @@ uv build
 ```
 
 Routine tests use CPU MuJoCo or mocked state and do not connect to hardware.
+They check the hand reflection, full actor history, checkpoint compatibility and
+unchanged actor/normalizer state. CUDA tests roll out the imported right-hand
+checkpoints on both physical hands and verify Torch and simulator devices.
 The GPU validation workflow must additionally exercise real rollouts, checkpoint
 loading and actual policy parameter updates. Successful execution alone is not
 evidence of convergence or walking quality.

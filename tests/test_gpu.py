@@ -11,13 +11,14 @@ from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
 
-from thing_learns_to_walk.runner import HandOnPolicyRunner
+from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
 
 pytestmark = pytest.mark.gpu
 
 
 @pytest.mark.parametrize("variant", ["flat", "thumb", "raised"])
-def test_imported_policy_rolls_out_on_cuda(variant):
+@pytest.mark.parametrize("hand", ["right", "left"])
+def test_imported_policy_rolls_out_on_cuda(variant, hand):
     if not torch.cuda.is_available():
         pytest.skip("Torch CUDA unavailable")
     manifest_path = Path("logs/imported") / variant / "import.json"
@@ -29,15 +30,17 @@ def test_imported_policy_rolls_out_on_cuda(variant):
     task = f"WujiHand2-{variant.capitalize()}"
     manifest = json.loads(manifest_path.read_text())
     checkpoint = manifest_path.parent / manifest["checkpoint"]
-    cfg = load_env_cfg(task, play=True)
-    cfg.scene.num_envs = 4
-    cfg.commands["twist"].debug_vis = False
+    right_cfg = load_env_cfg(task, play=True)
+    right_cfg.scene.num_envs = 4
+    right_cfg.commands["twist"].debug_vis = False
+    cfg = play_env_cfg(right_cfg, hand)
     env = ManagerBasedRlEnv(cfg, device="cuda:0")
     try:
         wrapped = RslRlVecEnvWrapper(env, clip_actions=1.0)
-        runner = HandOnPolicyRunner(wrapped, asdict(load_rl_cfg(task)), device="cuda:0")
+        runner = HandPlaybackRunner(wrapped, asdict(load_rl_cfg(task)), right_cfg, device="cuda:0")
         runner.load(str(checkpoint), load_cfg={"actor": True})
         policy = runner.get_inference_policy(device="cuda:0")
+        before = {key: value.clone() for key, value in runner.alg.get_policy().state_dict().items()}
         assert next(runner.alg.get_policy().parameters()).device.type == "cuda"
         assert env.sim.data.qpos.is_cuda
         assert env.sim.model.body_mass.is_cuda
@@ -54,5 +57,7 @@ def test_imported_policy_rolls_out_on_cuda(variant):
                 obs, reward, _, _ = wrapped.step(actions)
                 assert torch.isfinite(reward).all()
                 assert all(torch.isfinite(value).all() for value in obs.values())
+        for key, value in runner.alg.get_policy().state_dict().items():
+            torch.testing.assert_close(value, before[key], atol=0, rtol=0)
     finally:
         env.close()

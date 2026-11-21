@@ -19,6 +19,9 @@ uv run --locked walk-train WujiHand2-Flat --env.scene.num-envs 4096
 uv run --locked walk-play WujiHand2-Flat --checkpoint path/to/model.pt --heading-hold
 ```
 
+Train on the right hand; add `--hand left` to `walk-play` to use the same frozen
+checkpoint on the left hand through the observation/action adapter.
+
 Task configurations and rewards are detailed in [Tasks and rewards](docs/tasks.md).
 The [workflow guide](docs/workflows.md) covers setup, training, playback and evaluation.
 

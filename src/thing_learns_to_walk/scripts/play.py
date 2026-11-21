@@ -7,12 +7,12 @@ from pathlib import Path
 import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
-from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+from mjlab.tasks.registry import load_rl_cfg
 from mjlab.utils.torch import configure_torch_backends
 from mjlab.utils.wrappers import VideoRecorder
 from mjlab.viewer import NativeMujocoViewer
 
-from thing_learns_to_walk.runner import HandOnPolicyRunner
+from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
 from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.viewer.viewer import HandVelocityViewer
 
@@ -20,6 +20,7 @@ from thing_learns_to_walk.viewer.viewer import HandVelocityViewer
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", choices=TASKS)
+    parser.add_argument("--hand", choices=("right", "left"), default="right")
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--agent", choices=("trained", "zero", "random"), default="trained")
     parser.add_argument("--viewer", choices=("viser", "native", "none"), default="viser")
@@ -44,11 +45,11 @@ def main():
         parser.error("--num-envs must be positive")
     configure_torch_backends()
     torch.manual_seed(args.seed)
-    cfg = load_env_cfg(args.task, play=True)
-    cfg.seed = args.seed
-    cfg.scene.num_envs = args.num_envs
-    cfg.commands["twist"].heading_hold = args.heading_hold
-    cfg.commands["twist"].debug_vis = args.viewer != "none"
+    right_cfg = TASKS[args.task](num_envs=args.num_envs, play=True)
+    right_cfg.seed = args.seed
+    right_cfg.commands["twist"].heading_hold = args.heading_hold
+    right_cfg.commands["twist"].debug_vis = args.viewer != "none"
+    cfg = play_env_cfg(right_cfg, args.hand)
     agent = load_rl_cfg(args.task)
     env = ManagerBasedRlEnv(cfg, device=args.device, render_mode="rgb_array" if args.video else None)
     viewer = None
@@ -68,7 +69,7 @@ def main():
             )
         wrapped = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
         if args.agent == "trained":
-            runner = HandOnPolicyRunner(wrapped, asdict(agent), device=args.device)
+            runner = HandPlaybackRunner(wrapped, asdict(agent), right_cfg, device=args.device)
             runner.load(str(args.checkpoint), load_cfg={"actor": True}, map_location=args.device)
             policy = runner.get_inference_policy(device=args.device)
         else:

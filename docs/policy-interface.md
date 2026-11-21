@@ -3,6 +3,8 @@
 A checkpoint's tensor dimensions alone do not establish compatibility. The runner
 stores and validates `policy_interface` in checkpoint `infos` before loading any
 weights, including through the standard mjlab `train` and `play` entry points.
+`walk-play` adds an explicit adapter for left-hand playback while retaining the
+canonical right-hand checkpoint interface.
 Imported checkpoints instead use an adjacent `policy-interface.json` that checks
 the exact checkpoint SHA-256. Only load trusted checkpoint files.
 
@@ -63,7 +65,53 @@ allowed for explicit fine-tuning; the selected task's rewards still determine
 future training. Raised uses a different settled pose and must load Raised weights.
 Changes to joint order, observation terms, action scale, model assets, actuator
 parameters or timing are rejected even if network dimensions happen to match.
+Training uses only the right model. `walk-play --hand left` checks the selected
+physical model against the reflected playback configuration, then validates the
+checkpoint against the full original right-hand interface. This keeps asset,
+stance, observation, action and timing checks active. A raw left environment is
+still incompatible with right-hand weights in the ordinary training runner;
+left-trained checkpoints are rejected by playback.
+
+## Left-hand adapter
+
+`hand_adapter.py` provides tensor-only `HandAdapter` and `AdaptedHandPolicy`
+modules. They require PyTorch but no task configuration, simulator, runner or
+hardware connection. The canonical actor input layout remains fixed; the adapter
+does not infer its meaning from the active task name. `playback.py` builds the
+physical scene separately from this policy boundary.
+
+The native models reflect palm Y. For each unnormalized history sample, the
+left-to-right conversion is:
+
+| Term | Multiply by |
+| --- | --- |
+| Joint position relative to nominal | Twenty `+1` values |
+| Projected gravity | `(1, -1, 1)` |
+| Body angular velocity | `(-1, 1, -1)` |
+| Previous action | Twenty `+1` values |
+| Heading-frame `(vx, vy, yaw)` command | `(1, -1, -1)` |
+
+Angular velocity is an axial vector, so its reflection differs from gravity.
+Apply the conversion to all eight samples within each term, **before** the
+checkpoint's learned observation normalizer. Actor outputs pass through the
+action adapter unchanged: both native models already use the same anatomical
+joint coordinates, signs, order and limits. Reversing abduction signs would be
+incorrect for these assets. The right adapter is an identity mapping.
+
+Playback uses evaluation mode, disables actor gradients and retains the trained
+normalizer buffers. It does not optimize or rewrite the checkpoint. The left
+scene mirrors the canonical right stance and reward/fall frames without settling
+a new left reference. Native left/right geometry and inertia have small export
+differences; the adapter does not establish identical dynamic trajectories or
+real hardware performance.
+
+Both models retain internal `right_` joint and sensor names as canonical policy
+identifiers; they do not identify the physical side. For two-hand integration,
+use an adapter and observation history for each hand, and keep each hand's
+accumulated targets, actuator filters and reset state independent. Both may use
+the same frozen actor and normalizer.
 
 An external heading-hold controller modifies the command only and is an explicit
 play/evaluation option. It is not baked into actor weights. Export and hardware
-runtime implementations are not provided by this project yet.
+runtime implementations are not provided by this project yet. The tensor-only
+adapter can wrap a future exported right-hand actor without the training runner.

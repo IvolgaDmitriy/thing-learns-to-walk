@@ -30,9 +30,9 @@ def play_env_cfg(right_cfg, hand: HandSide = "right"):
     reference = cfg.events["reset"].params["reference"]
     reference["root"] = list(mirror_root(reference["root"]))
     reference["frame_offset"] = list(mirror_root((0, 0, 0, *reference["frame_offset"]))[3:])
+    cfg.stance_frame_offset = tuple(reference["frame_offset"])
     reference["footprint"] = [[x, -y, z] for x, y, z in reference["footprint"]]
-    # Reward and fall frames are physical-side data, independent of actor input.
-    # Thumb owns a copied lift offset; Raised also has a termination offset.
+    # Reward and fall terms use the selected physical hand's stance frame.
     for terms in (cfg.rewards, cfg.terminations):
         for term in terms.values():
             if "offset" in term.params:

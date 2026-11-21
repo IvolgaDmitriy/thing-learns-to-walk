@@ -13,22 +13,19 @@ from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
 
 
-def test_all_four_hand_tasks_are_registered():
+def test_only_the_two_target_tasks_are_registered():
     assert {task for task in list_tasks() if task.startswith("WujiHand2")} == {
         "WujiHand2-Baseline",
         "WujiHand2-Flat",
-        "WujiHand2-Thumb",
-        "WujiHand2-Raised",
     }
 
 
-def test_flat_and_thumb_share_an_interface_and_raised_requires_its_own_weights():
+def test_baseline_and_flat_share_an_actor_interface_despite_different_command_ranges():
     interfaces = {name: policy_interface(load_env_cfg(name)) for name in TASKS}
     flat = interfaces["WujiHand2-Flat"]
     validate_interface(flat, interfaces["WujiHand2-Baseline"])
-    validate_interface(flat, interfaces["WujiHand2-Thumb"])
-    with pytest.raises(ValueError, match="root_pose"):
-        validate_interface(flat, interfaces["WujiHand2-Raised"])
+    assert flat["schema_version"] == 2
+    assert "command_limits" not in flat and "max_linear_speed" not in flat
 
 
 @pytest.mark.parametrize("task", TASKS)
@@ -47,7 +44,7 @@ def test_training_and_play_share_policy_interface(task):
     assert "state" in train.observations["critic"].terms
     assert train.sim.mujoco.timestep * train.decimation == 0.02
     assert "time_out" not in play.terminations
-    assert train.commands["twist"].max_linear_speed == 0.05
+    assert train.commands["twist"].max_linear_speed >= 0.16
 
 
 @pytest.mark.parametrize("task", TASKS)

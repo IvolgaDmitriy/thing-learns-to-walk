@@ -3,12 +3,9 @@
 Reinforcement learning for **WujiHand 2** locomotion with
 [mjlab](https://github.com/mujocolab/mjlab), inspired by
 [Fingers as Legs](https://arxiv.org/abs/2609.17172).
-A velocity-tracking baseline and three trained variants with training, interactive playback and evaluation.
-
-| Flat | Thumb | Raised |
-| --- | --- | --- |
-| ![Flat policy](docs/media/flat.gif) | ![Thumb policy](docs/media/thumb.gif) | ![Raised policy](docs/media/raised.gif) |
-| Standard stance | Thumb stepping | Higher stance |
+The published crawling protocol forms Baseline; Flat extends it with bidirectional
+commands, a larger privileged critic and additional domain randomization.
+Both support training, interactive playback and evaluation.
 
 ## Install and run
 
@@ -39,8 +36,8 @@ uv run --locked pytest
 
 - Amirhossein Kazemipour, Hehui Zheng and Robert Katzschmann for
   [Fingers as Legs](https://arxiv.org/abs/2609.17172). This repository is not the
-  paper's official code; it is inspired by its motivation and selected aspects
-  of its approach.
+  paper's official code; it implements the reported crawling settings with
+  explicit modeling assumptions described in the task guide.
 - [mjlab](https://github.com/mujocolab/mjlab) for the simulation and training framework.
 - [Wuji Technology](https://github.com/wuji-technology/wuji-description/tree/829c9aa27cb12c3a49d5b8d63c9869dd8f656702/hand2/hand2_2/body)
   for the Hand 2 description and meshes, with their original

@@ -8,7 +8,8 @@ from mjlab.envs import mdp as base
 from mjlab.managers import RewardTermCfg, SceneEntityCfg, TerminationTermCfg
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
-from mjlab.utils.noise import UniformNoiseCfg
+
+from thing_learns_to_walk.common.randomization import apply_domain_randomization
 
 from .locomotion import (
     FIVE_CONTACT_Q,
@@ -16,7 +17,7 @@ from .locomotion import (
     FilteredPositionActuatorCfg,
     IncrementalPositionActionCfg,
     LiftReward,
-    WarmupVelocityCommandCfg,
+    PaperVelocityCommandCfg,
     acceleration_cost,
     action_rate,
     angular_xy_cost,
@@ -31,15 +32,28 @@ from .locomotion import (
     tracking,
     vertical_cost,
 )
-from .robot import JOINT_NAMES, floating_hand_spec
+from .robot import JOINT_NAMES, PAPER_PAYLOAD_MASS, floating_hand_spec
 from .scene import base_env_cfg
 
 
-def baseline_env_cfg(num_envs=4096, play=False, *, joint_targets=FIVE_CONTACT_Q, initial_root=None):
+def baseline_env_cfg(
+    num_envs=4096,
+    play=False,
+    *,
+    joint_targets=FIVE_CONTACT_Q,
+    initial_root=None,
+    randomization_profile="paper",
+):
     cfg = base_env_cfg(num_envs, play)
     reference = copy.deepcopy(settled_reference(joint_targets=joint_targets, initial_root=initial_root))
     robot = cfg.scene.entities["robot"]
-    robot.spec_fn = partial(floating_hand_spec, stiffness_scale=STIFFNESS_SCALE)
+    robot.spec_fn = partial(
+        floating_hand_spec,
+        stiffness_scale=STIFFNESS_SCALE,
+        payload_mass=PAPER_PAYLOAD_MASS,
+        friction=0.88,
+    )
+    cfg.stance_frame_offset = tuple(reference["frame_offset"])
     robot.init_state.pos = tuple(reference["root"][:3])
     robot.init_state.rot = tuple(reference["root"][3:])
     robot.init_state.joint_pos = dict(zip(JOINT_NAMES, joint_targets, strict=True))
@@ -50,9 +64,9 @@ def baseline_env_cfg(num_envs=4096, play=False, *, joint_targets=FIVE_CONTACT_Q,
         entity_name="robot", actuator_names=(".*",), scale=0.06, use_default_offset=True
     )
     terms = {
-        "joint_pos": ObservationTermCfg(func=base.joint_pos_rel, noise=UniformNoiseCfg(n_min=-0.005, n_max=0.005)),
-        "gravity": ObservationTermCfg(func=base.projected_gravity, noise=UniformNoiseCfg(n_min=-0.01, n_max=0.01)),
-        "angular_velocity": ObservationTermCfg(func=base.base_ang_vel, noise=UniformNoiseCfg(n_min=-0.02, n_max=0.02)),
+        "joint_pos": ObservationTermCfg(func=base.joint_pos_rel),
+        "gravity": ObservationTermCfg(func=base.projected_gravity),
+        "angular_velocity": ObservationTermCfg(func=base.base_ang_vel),
         "last_action": ObservationTermCfg(func=base.last_action),
         "command": ObservationTermCfg(func=base.generated_commands, params={"command_name": "twist"}),
     }
@@ -66,15 +80,17 @@ def baseline_env_cfg(num_envs=4096, play=False, *, joint_targets=FIVE_CONTACT_Q,
             enable_corruption=False,
         ),
     }
-    cfg.commands["twist"] = WarmupVelocityCommandCfg(
-        limits=(0.05, 0.05, 0.45),
-        max_linear_speed=0.05,
+    cfg.commands["twist"] = PaperVelocityCommandCfg(
+        limits=(0.16, 0.16, 0.45),
+        max_linear_speed=2**0.5 * 0.16,
+        stand_fraction=0.0,
         resampling_time_range=(6, 10),
         fixed_command=(0, 0, 0) if play else None,
         debug_vis=play,
     )
     cfg.events["reset"].func = reset_stance
     cfg.events["reset"].params["reference"] = reference
+    cfg.events["reset"].params.update(joint_noise=0.0, yaw_range=0.0)
     cfg.scene.sensors += (
         ContactSensorCfg(
             name="non_tip_contact",
@@ -88,8 +104,8 @@ def baseline_env_cfg(num_envs=4096, play=False, *, joint_targets=FIVE_CONTACT_Q,
         "offset": reference["frame_offset"],
     }
     cfg.rewards = {
-        "track_xy": RewardTermCfg(func=tracking, weight=1, params={"linear_width": 0.03}),
-        "track_yaw": RewardTermCfg(func=tracking, weight=0.5, params={"angular": True}),
+        "track_xy": RewardTermCfg(func=tracking, weight=1, params={"linear_width": 0.10}),
+        "track_yaw": RewardTermCfg(func=tracking, weight=0.5, params={"angular": True, "angular_width": 0.225}),
         "footprint": RewardTermCfg(
             func=footprint_cost,
             weight=-30,
@@ -109,4 +125,4 @@ def baseline_env_cfg(num_envs=4096, play=False, *, joint_targets=FIVE_CONTACT_Q,
     # against 500 Hz gave 0.001 rad joint RMS and 0.1 mm root-height RMS error.
     cfg.sim.mujoco.timestep = 0.005
     cfg.decimation = 4
-    return cfg
+    return apply_domain_randomization(cfg, play, profile=randomization_profile)

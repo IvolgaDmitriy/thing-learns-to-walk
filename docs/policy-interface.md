@@ -32,12 +32,16 @@ frames.
 Joint order is `right_finger1_joint1` through `right_finger5_joint4`, finger-major,
 four joints per finger. Finger 1 is the thumb. Actor contacts, privileged linear
 velocity, and gait phase are not inputs. The critic additionally receives simulator
-state, contact and force information; its input has 96 values without actor history.
+state, contact and force information. Baseline has 96 critic inputs without history.
+Flat has 265 clean/privileged state inputs plus the exact 392-value actor history,
+for 657 critic inputs. Additional information is never passed to the actor.
 
-The command uses a palm-heading frame: the hand's native -Z axis projected onto
-world XY defines forward, left is positive Y, and counterclockwise yaw is positive.
-The nominal footprint reward uses a separate stance-levelled frame derived by
-settling the model. Quaternions use MuJoCo's wxyz convention.
+Commands, velocity tracking and fingertip rewards use stance-calibrated V:
+`q_V = q_palm * q_offset`. The fixed offset removes the nominal palm tilt and
+aligns forward toward the four non-thumb distal links. V follows body tilt;
+left is positive Y and counterclockwise yaw is positive Z. Its horizontal
+heading projection is used for viewer heading hold and displacement diagnostics.
+Quaternions use MuJoCo's wxyz convention.
 
 ## Actions and timing
 
@@ -54,15 +58,17 @@ nominal joint offsets and filtering are part of the trained behavior; replacing
 this with absolute position offsets changes the policy interface.
 
 The policy period is 20 ms. Four 5 ms physics substeps update the filtered actuator
-model; its target delay is four physics steps. Thumb contact cycles are counted
-at physics rate, preserving contacts between policy samples. Step accounting is
-reward/evaluation state and is not fed to the actor.
+model; its nominal target delay is four physics steps. Flat's training DR may
+sample two to six steps after the nominal stage; playback uses four. There is no
+observation delay. Training envelopes are recorded separately from nominal timing.
 
 ## Compatibility boundaries
 
-Flat and Thumb have identical inference interfaces. Loading between them is
-allowed for explicit fine-tuning; the selected task's rewards still determine
-future training. Raised uses a different settled pose and must load Raised weights.
+Baseline and Flat share an inference interface, including their nominal payload
+and stance. Actor-only transfer is allowed; full training resume also validates
+the critic architecture and privileged-observation schema. Command sampling
+ranges are training distributions retained in the resolved configuration, not
+actor-interface restrictions. Frame definitions and units remain strict.
 Changes to joint order, observation terms, action scale, model assets, actuator
 parameters or timing are rejected even if network dimensions happen to match.
 Training uses only the right model. `walk-play --hand left` checks the selected
@@ -71,6 +77,10 @@ checkpoint against the full original right-hand interface. This keeps asset,
 stance, observation, action and timing checks active. A raw left environment is
 still incompatible with right-hand weights in the ordinary training runner;
 left-trained checkpoints are rejected by playback.
+
+This revision uses schema 2. Old schema-1 checkpoints retain their original
+meaning and must be used with the code branch that created them. Changing a
+sidecar cannot convert the learned command frame or nominal physical model.
 
 ## Left-hand adapter
 

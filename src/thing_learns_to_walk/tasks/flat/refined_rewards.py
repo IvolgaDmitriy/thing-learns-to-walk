@@ -33,7 +33,5 @@ class NormalizedEffortCost:
 def apply_refined_rewards(cfg, *, stand_motion_weight):
     for key in ("track_xy", "track_yaw"):
         cfg.rewards[key].params["kernel"] = "pseudo_huber"
-    cfg.rewards["track_yaw"].params["angular_width"] = 0.15
-    cfg.rewards["lift"].params["hold_steps"] = 24000  # Iteration 1000 * 24, not 5000.
     cfg.rewards["stand_motion"] = RewardTermCfg(func=stand_motion_cost, weight=stand_motion_weight)
     cfg.rewards["normalized_effort"] = RewardTermCfg(func=NormalizedEffortCost, weight=-0.02)

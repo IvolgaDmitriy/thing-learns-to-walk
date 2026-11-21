@@ -41,34 +41,48 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--num-envs-per-command", type=int, default=16)
     parser.add_argument("--seconds", type=float, default=30)
-    parser.add_argument("--speed", type=float, default=0.02)
+    parser.add_argument("--speed", type=float, default=0.10)
     parser.add_argument("--yaw-rate", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=43)
     parser.add_argument("--heading-hold", action="store_true")
+    parser.add_argument(
+        "--randomization-level",
+        type=float,
+        default=0.0,
+        help="Fixed DR strength in [0, 1]; zero selects nominal playback",
+    )
     parser.add_argument(
         "--gait-trace",
         action="store_true",
         help="Save finger amplitude, rhythm and loaded-site motion",
     )
     args = parser.parse_args()
-    command_values = tuple(
-        (x * args.speed / 0.02, y * args.speed / 0.02, yaw * args.yaw_rate / 0.2) for x, y, yaw in COMMANDS
-    )
     if not 1 < args.seconds < float("inf") or args.num_envs_per_command < 1:
         parser.error("Use more than one second and at least one world per command")
     torch.set_num_threads(4)
     torch.manual_seed(args.seed)
     n = args.num_envs_per_command
-    cfg = load_env_cfg(args.task, play=True)
-    cfg.scene.num_envs = len(COMMANDS) * n
-    if not (0 < args.speed <= cfg.commands["twist"].max_linear_speed):
+    if not 0 <= args.randomization_level <= 1:
+        parser.error("--randomization-level must be in [0, 1]")
+    cfg = load_env_cfg(args.task, play=args.randomization_level == 0)
+    twist_cfg = cfg.commands["twist"]
+    command_values = tuple(
+        (x * args.speed / 0.02, y * args.speed / 0.02, yaw * args.yaw_rate / 0.2)
+        for x, y, yaw in COMMANDS
+        if not (twist_cfg.forward_only and x < 0)
+    )
+    cfg.scene.num_envs = len(command_values) * n
+    if not (0 < args.speed <= min(twist_cfg.max_linear_speed, *twist_cfg.limits[:2])):
         parser.error("--speed must be positive and within the task's linear command range")
     if not (0 < args.yaw_rate <= cfg.commands["twist"].limits[2]):
         parser.error("--yaw-rate must be positive and within the task's yaw command range")
     cfg.seed = args.seed
     cfg.commands["twist"].heading_hold = args.heading_hold
     cfg.commands["twist"].debug_vis = False
-    cfg.events["reset"].params.update(joint_noise=0.015, yaw_range=3.14159)
+    cfg.terminations.pop("time_out", None)
+    cfg.randomization.mode = "fixed" if args.randomization_level else "off"
+    cfg.randomization.final_level = args.randomization_level
+    cfg.randomization.nominal_fraction = 0
     env = ManagerBasedRlEnv(cfg, device=args.device)
     try:
         wrapper = RslRlVecEnvWrapper(env, clip_actions=1.0)
@@ -82,6 +96,9 @@ def main():
         for i, command in enumerate(command_values):
             term.set_command(*command, env_ids=torch.arange(i * n, (i + 1) * n, device=env.device))
         env.reset()
+        from thing_learns_to_walk.common.privileged import randomization_snapshot
+
+        initial_randomization = randomization_snapshot(env)
         initial_position = env.scene["robot"].data.root_link_pos_w.clone()
         initial_heading = mdp.walking_heading(env).clone()
         paths = []
@@ -116,7 +133,7 @@ def main():
         if args.gait_trace:
             from thing_learns_to_walk.diagnostics.diagnostics import ControlTrace
 
-            control_trace = ControlTrace(env, duration_s=args.seconds, command_groups=7)
+            control_trace = ControlTrace(env, duration_s=args.seconds, command_groups=len(command_values))
             site_ids, _ = env.scene["robot"].find_sites("right_finger[1-5]_tip")
             reference = cfg.events["reset"].params.get("reference", {})
             offset = torch.tensor(reference.get("frame_offset", (0.5, 0.5, 0.5, -0.5)), device=env.device).expand(
@@ -267,6 +284,9 @@ def main():
                 if args.gait_trace
                 else None,
                 "evaluation_scope": "first_episode_only",
+                "velocity_frame": "stance-calibrated V",
+                "displacement_frame": "world XY projected onto instantaneous V heading",
+                "randomization_level": args.randomization_level,
                 "stochastic_actions": False,
                 "mean_velocity": (velocity_sum[ids].sum(0) / samples).tolist() if samples else None,
                 "mean_displacement_velocity": (motion[ids].sum(0) / (samples * env.step_dt)).tolist()
@@ -314,6 +334,7 @@ def main():
             commands=commands.cpu().numpy(),
         )
         (args.output / "evaluation.json").write_text(json.dumps(results, indent=2))
+        (args.output / "randomization-samples.json").write_text(json.dumps(initial_randomization, indent=2))
         (args.output / "evaluation-config.json").write_text(
             json.dumps(
                 {**vars(args), "output": str(args.output), "checkpoint_sha256": file_sha256(Path(args.checkpoint))},

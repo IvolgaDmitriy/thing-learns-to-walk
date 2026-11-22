@@ -67,10 +67,37 @@ class RandomizationCfg:
 
 
 @dataclass(kw_only=True)
+class ImuCorruptionCfg:
+    """Baseline IMU errors, independent of the physical DR warmup.
+
+    Gravity angles are per roll/pitch axis in the stance-calibrated frame.
+    Gyro pairs give the nominal-stage and adaptation-stage uniform half-widths.
+    """
+
+    enabled: bool = False
+    gravity_noise_deg: float = 0.25
+    gravity_bias_deg: float = 0.25
+    gyro_noise_rad_s: tuple[float, float] = (0.002, 0.005)
+    gyro_bias_rad_s: tuple[float, float] = (0.002, 0.005)
+
+    def validate(self):
+        for name in ("gravity_noise_deg", "gravity_bias_deg"):
+            if not math.isfinite(getattr(self, name)) or getattr(self, name) < 0:
+                raise ValueError(f"imu.{name} must be finite and nonnegative")
+        for name in ("gyro_noise_rad_s", "gyro_bias_rad_s"):
+            values = getattr(self, name)
+            if len(values) != 2 or any(not math.isfinite(value) or value < 0 for value in values):
+                raise ValueError(f"imu.{name} needs two finite nonnegative half-widths")
+            if values[0] > values[1]:
+                raise ValueError(f"imu.{name} must not decrease during adaptation")
+
+
+@dataclass(kw_only=True)
 class RandomizedHandEnvCfg(HandVelocityEnvCfg):
     nominal_motor_delay_steps: tyro.conf.Suppress[int] = 4
     """Nominal policy timing; training delay bounds are a recorded DR envelope."""
     randomization: RandomizationCfg = field(default_factory=RandomizationCfg)
+    imu: ImuCorruptionCfg = field(default_factory=ImuCorruptionCfg)
     randomization_profile: tyro.conf.Suppress[Literal["paper", "full"]] = "paper"
     privileged_critic: bool = False
     """Zero the extra critic block when False, for an information-only ablation."""

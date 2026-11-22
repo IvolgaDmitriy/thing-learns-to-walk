@@ -108,7 +108,7 @@ def test_current_tasks_share_all_training_randomizations_and_keep_nominal_playba
         "palm_disturbances",
     }
     if task == "WujiHand2-Baseline":
-        expected -= {"palm_inertia", "motor_delay", "palm_disturbances"}
+        expected -= {"motor_delay", "palm_disturbances"}
         expected.add("inertial_parameters")
     assert set(train.events) == expected
     assert baseline.randomization_profile == "paper"

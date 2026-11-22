@@ -2,7 +2,7 @@
 
 This project implements the published crawling protocol from
 [Fingers as Legs](https://arxiv.org/pdf/2609.17172) for WujiHand 2 in mjlab.
-Baseline follows the reported settings; Flat extends it for bidirectional
+Baseline follows the reported rewards and adds mild IMU/palm robustness; Flat extends it for bidirectional
 locomotion and broader robustness. This is an independent implementation,
 not the authors' released code or calibrated robot.
 
@@ -68,16 +68,20 @@ stop motion (-0.3) penalties and uses tracking score
 Both tasks use native RSL-RL PPO: 4096 environments, 24 rollout steps per update,
 5 epochs, 4 minibatches, clip 0.2, adaptive learning rate starting at 0.001,
 gamma 0.99, lambda 0.95 and entropy 0.005. A default run is **13,000 updates**:
-8000 without added DR, then 5000 with DR. The switch is at policy step 192,000
+8000 before physical DR, then 5000 with physical DR. Baseline's IMU noise and
+bias are active from the start. The physical switch is at policy step 192,000
 (8000 × 24), independent of the number of worlds and physics substeps.
 
-DR samples are held per episode and change at reset. After the switch, each world
-receives DR on its next reset. There is no gradual ramp by default. Before the
-switch, reset pose, model parameters, sensor noise/bias, transport lag and loads
-remain nominal, including in Flat. The shared `apply_domain_randomization()` in
+Physical DR samples and sensor biases are held per episode and change at reset.
+After the switch, each world receives physical DR and the larger Baseline gyro
+bias on its next reset; gyro white noise changes immediately. There is no gradual
+ramp by default. Before the switch, reset pose, model parameters, transport lag
+and loads remain nominal. Flat's sensor noise/bias also remain off until then.
+The shared `apply_domain_randomization()` in
 `common/randomization.py` applies the selected profile inside each task factory.
 
-Baseline's `paper` profile implements quantified published envelopes:
+Baseline's `paper` profile retains the quantified published envelopes and adds
+the following mild palm mass/CoM perturbations as engineering settings:
 
 | Parameter | Range after update 8000 |
 | --- | --- |
@@ -86,11 +90,31 @@ Baseline's `paper` profile implements quantified published envelopes:
 | Effort-limit multiplier | 1.0–1.5 |
 | Dorsal payload | Fixed 0.080 kg |
 | Payload CoM perturbation in nominal V | Horizontal ±10 mm; vertical ±15 mm |
+| Palm mass and inertia multiplier | Uniform 0.95–1.05 |
+| Palm CoM perturbation, native palm axes | Uniform ±2.5 mm per axis |
 
 The 80 g dorsal module is present when settling the reference and throughout
 training, including the nominal phase. Only its CoM perturbation starts with DR.
 Nominal fingertip friction is 0.88. Baseline adds no external pushes or wrench
 pulses and retains nominal command delay.
+
+Baseline's separate `env.imu` configuration specifies uniform half-widths:
+
+| Actor observation error | First 8000 updates | Following 5000 updates |
+| --- | --- | --- |
+| Gravity white noise, per tilt axis | ±0.25 degrees | ±0.25 degrees |
+| Gravity held bias, per tilt axis | ±0.25 degrees | ±0.25 degrees |
+| Gyro white noise, per axis | ±0.002 rad/s | ±0.005 rad/s |
+| Gyro held bias, per axis | ±0.002 rad/s | ±0.005 rad/s |
+
+Gravity errors are roll/pitch rotations in V, transformed into the palm frame;
+the projected vector remains unit length. Each rotation's total tilt can reach
+approximately 0.354 degrees; independent noise and held bias compose. Bias is
+sampled at reset, while white noise is resampled at every 50 Hz observation.
+These errors affect actor inputs before history/normalization; critic observations
+stay clean. Playback disables the IMU corruption and physical DR. These are
+project settings, not sensor-error amplitudes published in the paper. The early
+gyro bias range does not cover all uncorrected offsets measured on the real hand.
 
 Flat's `full` profile retains the experimental ranges and parameter names:
 
@@ -140,8 +164,9 @@ leave that reference fixed and keep changes in their own task directory.
 
 The paper does not specify the crawl critic architecture, exact tracking kernel,
 complete reset/noise/bias ranges, or dorsal module CAD/inertia. Baseline therefore
-uses the existing 512/256/128 critic and Gaussian kernel as explicit choices;
-additional reset and sensor DR are disabled. The dorsal module is a lumped 80 g
+uses the existing 512/256/128 critic and Gaussian kernel as explicit choices.
+Additional reset DR is disabled; Baseline's IMU and palm ranges are explicit
+engineering extensions. The dorsal module is a lumped 80 g
 body 25 mm along the outward palm normal, with inertia equivalent to a 15 mm-radius
 sphere. Nominal placement/inertia are modeling assumptions, not paper values.
 Flat's broader noise, palm and event ranges are engineering settings.

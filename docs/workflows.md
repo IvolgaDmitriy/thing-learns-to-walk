@@ -30,8 +30,10 @@ uv run --locked walk-train WujiHand2-Flat \
   --gpu-ids '[0]' --env.scene.num-envs 4096 --agent.seed 42
 ```
 
-Each default run performs 13,000 updates: 8000 nominal and 5000 with its DR
-profile. See [Tasks and design](tasks.md) for the profiles, rewards and assumptions.
+Each default run performs 13,000 updates: 8000 before physical DR and 5000 with
+its DR profile. Baseline's mild IMU noise/bias are active from update zero;
+gyro amplitudes increase after update 8000. Flat's sensor corruption still starts
+with its physical DR. See [Tasks and design](tasks.md) for the profiles, rewards and assumptions.
 Flat can be trained from scratch to test its full pipeline, or explicitly adapted
 from a compatible new Baseline checkpoint. No root-level launcher scripts are
 needed.
@@ -67,7 +69,7 @@ updates on resume; native checkpoint numbering is retained. Resume restores the
 actor, critic, optimizer, observation statistics, global step and DR clock. Keep
 each continuation in a new output directory.
 
-To adapt a new Baseline actor after its 8000 nominal updates to Flat:
+To adapt a new Baseline actor after its first 8000 updates to Flat:
 
 ```bash
 uv run --locked walk-train WujiHand2-Flat \

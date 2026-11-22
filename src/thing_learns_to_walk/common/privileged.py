@@ -108,6 +108,7 @@ def randomization_snapshot(env):
     snapshot = {
         "profile": env.cfg.randomization_profile,
         "settings": asdict(env.cfg.randomization),
+        "imu_settings": asdict(env.cfg.imu),
         "stage_steps": state.stage_steps,
         "level_by_env": state.levels.cpu().tolist(),
         "palm_mass_kg": field("body_mass", palm),
@@ -120,6 +121,7 @@ def randomization_snapshot(env):
         "effort_limits": field("actuator_forcerange", controls),
         "joint_bias_rad": state.joint_bias.cpu().tolist(),
         "gravity_bias": state.gravity_bias.cpu().tolist(),
+        "gravity_bias_quaternion_wxyz": state.gravity_bias_quat.cpu().tolist(),
         "gyro_bias_rad_s": state.gyro_bias.cpu().tolist(),
         "command_delay_physics_steps": state.delays.cpu().tolist(),
     }

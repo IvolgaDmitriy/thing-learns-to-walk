@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Published Baseline DR and the complete Flat robustness profile."""
+"""Baseline physical DR and the complete Flat robustness profile."""
 
 import math
 from dataclasses import fields
@@ -49,6 +49,21 @@ def randomize_palm_inertia(env, env_ids, asset_cfg, alpha_range, t1_range, t2_ra
                 t2_range=_scaled(t2_range, level),
                 t3_range=_scaled(t3_range, level),
             )
+
+
+@requires_model_fields("body_mass", "body_ipos", "body_inertia", recompute=RecomputeLevel.set_const)
+def randomize_palm_mass_com(env, env_ids, asset_cfg, mass_range, com_range):
+    """Uniform density scaling and CoM translation relative to nominal palm data."""
+    bodies = env.scene[asset_cfg.name].indexing.body_ids[asset_cfg.body_ids]
+    default = env.sim.get_default_field
+    for ids, level in _groups(env, env_ids, "inertia"):
+        if not len(ids):
+            continue
+        scale = torch.empty(len(ids), len(bodies), device=env.device).uniform_(*_scaled(mass_range, level, 1.0))
+        delta = torch.empty(len(ids), len(bodies), 3, device=env.device).uniform_(*_scaled(com_range, level))
+        env.sim.model.body_mass[ids[:, None], bodies] = default("body_mass")[bodies] * scale
+        env.sim.model.body_inertia[ids[:, None], bodies] = default("body_inertia")[bodies] * scale[..., None]
+        env.sim.model.body_ipos[ids[:, None], bodies] = default("body_ipos")[bodies] + delta
 
 
 @requires_model_fields(*dr.geom_friction.model_fields)
@@ -153,6 +168,9 @@ def apply_domain_randomization(cfg, play=False, *, profile="full"):
     if not full:
         for group in ("pose", "bias", "delay", "disturbance"):
             setattr(cfg.randomization, f"{group}_scale", 0.0)
+        cfg.imu.enabled = not play
+        for name, func in (("gravity", gravity_with_bias), ("angular_velocity", angular_velocity_with_bias)):
+            cfg.observations["actor"].terms[name].func = func
     motor = cfg.scene.entities["robot"].articulation.actuators[0]
     if motor.delay_min_lag != motor.delay_max_lag:
         raise ValueError("Expected a fixed nominal motor delay before adding training DR")
@@ -273,4 +291,17 @@ def apply_domain_randomization(cfg, play=False, *, profile="full"):
         )
         cfg.events.pop("motor_delay")
         cfg.events.pop("palm_disturbances")
+        cfg.events = {
+            "randomization_state": cfg.events.pop("randomization_state"),
+            "palm_inertia": EventTermCfg(
+                func=randomize_palm_mass_com,
+                mode="reset",
+                params={
+                    "asset_cfg": SceneEntityCfg("robot", body_names=("right_palm_link",)),
+                    "mass_range": (0.95, 1.05),
+                    "com_range": (-0.0025, 0.0025),
+                },
+            ),
+            **cfg.events,
+        }
     return cfg

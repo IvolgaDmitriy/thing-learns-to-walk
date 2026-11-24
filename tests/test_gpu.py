@@ -1,8 +1,6 @@
-"""Optional real CUDA rollout checks for the three imported selected checkpoints."""
+"""Optional native checkpoint round trips and inference on both CUDA devices."""
 
-import json
 from dataclasses import asdict
-from pathlib import Path
 
 import pytest
 import torch
@@ -12,27 +10,32 @@ from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
 
 from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
+from thing_learns_to_walk.runner import HandOnPolicyRunner
 
 pytestmark = pytest.mark.gpu
 
 
-@pytest.mark.parametrize("variant", ["flat", "thumb", "raised"])
+@pytest.mark.parametrize("variant", ["baseline", "flat"])
 @pytest.mark.parametrize("hand", ["right", "left"])
-def test_imported_policy_rolls_out_on_cuda(variant, hand):
+def test_native_policy_rolls_out_on_cuda(variant, hand, tmp_path):
     if not torch.cuda.is_available():
         pytest.skip("Torch CUDA unavailable")
-    manifest_path = Path("logs/imported") / variant / "import.json"
-    if not manifest_path.is_file():
-        pytest.skip("Local imported runs are not installed")
     wp.init()
     if not wp.is_cuda_available():
         pytest.skip("Warp CUDA unavailable")
     task = f"WujiHand2-{variant.capitalize()}"
-    manifest = json.loads(manifest_path.read_text())
-    checkpoint = manifest_path.parent / manifest["checkpoint"]
     right_cfg = load_env_cfg(task, play=True)
     right_cfg.scene.num_envs = 4
     right_cfg.commands["twist"].debug_vis = False
+    source_env = ManagerBasedRlEnv(right_cfg, device="cuda:0")
+    checkpoint = tmp_path / "model.pt"
+    try:
+        source = HandOnPolicyRunner(
+            RslRlVecEnvWrapper(source_env, clip_actions=1.0), asdict(load_rl_cfg(task)), device="cuda:0"
+        )
+        source.save(str(checkpoint))
+    finally:
+        source_env.close()
     cfg = play_env_cfg(right_cfg, hand)
     env = ManagerBasedRlEnv(cfg, device="cuda:0")
     try:
@@ -50,7 +53,7 @@ def test_imported_policy_rolls_out_on_cuda(variant, hand):
         with torch.inference_mode():
             obs = wrapped.get_observations()
             assert obs["actor"].shape == (4, 392)
-            assert obs["critic"].shape == (4, 96)
+            assert obs["critic"].shape == (4, 295 if variant == "flat" else 96)
             for _ in range(100):
                 actions = policy(obs)
                 assert actions.shape == (4, 20) and torch.isfinite(actions).all()

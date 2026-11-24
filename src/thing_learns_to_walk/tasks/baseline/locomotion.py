@@ -16,7 +16,7 @@ from mjlab.actuator.xml_actuator import XmlActuator, XmlActuatorCfg
 from mjlab.utils.lab_api.math import quat_apply_inverse, quat_mul
 
 from . import mdp
-from .robot import CRAB_Q, PALM_DOWN, ROOT_HEIGHT, floating_hand_spec
+from .robot import CRAB_Q, PALM_DOWN, PAPER_PAYLOAD_MASS, ROOT_HEIGHT, floating_hand_spec
 from .scene import add_table
 
 STIFFNESS_SCALE = 18.7
@@ -89,9 +89,16 @@ class IncrementalPositionActionCfg(mdp.BoundedPositionActionCfg):
 
 
 @lru_cache(maxsize=8)
-def settled_reference(stiffness_scale=STIFFNESS_SCALE, joint_targets=CRAB_Q, initial_root=None, hand_side="right"):
+def settled_reference(
+    stiffness_scale=STIFFNESS_SCALE,
+    joint_targets=CRAB_Q,
+    initial_root=None,
+    hand_side="right",
+    payload_mass=PAPER_PAYLOAD_MASS,
+    friction=0.88,
+):
     """Four-second CPU settle; deterministic reference shared by all environments."""
-    spec = floating_hand_spec(stiffness_scale, hand_side)
+    spec = floating_hand_spec(stiffness_scale, hand_side, payload_mass, friction)
     add_table(spec)
     spec.option.timestep = 0.002
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
@@ -184,6 +191,31 @@ class WarmupVelocityCommandCfg(mdp.HandVelocityCommandCfg):
         return WarmupVelocityCommand(self, env)
 
 
+class PaperVelocityCommand(mdp.HandVelocityCommand):
+    """Independent published command ranges; yaw is introduced at step 18,000."""
+
+    def _resample_command(self, env_ids):
+        if self.cfg.fixed_command is not None:
+            return super()._resample_command(env_ids)
+        values = torch.rand(len(env_ids), 3, device=self.device)
+        values[:, 0] *= self.cfg.limits[0]
+        values[:, 1] = (2 * values[:, 1] - 1) * self.cfg.limits[1]
+        values[:, 2] = (2 * values[:, 2] - 1) * self.cfg.limits[2]
+        if self._env.common_step_counter < 18_000:
+            values[:, 2] = 0
+        self._command[env_ids] = values
+        self._update_command(env_ids)
+
+
+@dataclass(kw_only=True)
+class PaperVelocityCommandCfg(mdp.HandVelocityCommandCfg):
+    forward_only: bool = True
+
+    def build(self, env):
+        self.validate()
+        return PaperVelocityCommand(self, env)
+
+
 def reset_stance(env, env_ids, joint_noise=0.015, yaw_range=math.pi, reference=None):
     mdp.reset_crab(env, env_ids, joint_noise=0, yaw_range=yaw_range)
     robot = env.scene["robot"]
@@ -233,14 +265,13 @@ class LiftReward:
         self.z[ids] = 0
         self.contact_seen[ids] = False
 
-    def __call__(self, env, asset_cfg, offset, hold_steps=None):
+    def __call__(self, env, asset_cfg, offset, include_turns=False, dead_speed=0.02):
         command = env.command_manager.get_command("twist")
         changed = (command != self.command).any(-1)
         self.reset(changed)
         self.command[:] = command
         speed = command[:, :2].norm(dim=-1)
-        # Extension to pure turns and slow joystick motion (absent in paper's gate).
-        equivalent_speed = torch.maximum(speed, 0.07 * command[:, 2].abs())
+        equivalent_speed = torch.maximum(speed, 0.07 * command[:, 2].abs()) if include_turns else speed
         frequency = 1 + 2.5 * ((equivalent_speed - 0.02) / 0.14).clamp(0, 1)
         phase = self.phase + 2 * math.pi * frequency * env.step_dt
         self.contact_seen[phase >= 2 * math.pi] = False
@@ -254,18 +285,19 @@ class LiftReward:
         amplitude = self.z.norm(dim=-1)
         fraction = ((amplitude - 0.005) / 0.01).clamp(0, 1)
         smoothstep = fraction.square() * (3 - 2 * fraction)
-        gate = (~contact) & self.contact_seen & mdp.moving_command(env)[:, None]
-        anneal = lift_anneal_scale(env.common_step_counter if hold_steps is None else hold_steps)
+        moving = mdp.moving_command(env) if include_turns else speed >= dead_speed
+        gate = (~contact) & self.contact_seen & moving[:, None]
+        anneal = lift_anneal_scale(env.common_step_counter)
         return (0.015 * smoothstep * gate).sum(-1) * anneal
 
 
-def direction_cost(env, asset_cfg, offset):
+def direction_cost(env, asset_cfg, offset, dead_speed=0.02):
     _, velocity = tip_kinematics(env, asset_cfg, offset)
     command = env.command_manager.get_command("twist")[:, :2]
     direction = command / command.norm(dim=-1, keepdim=True).clamp_min(1e-6)
     opposite = -(velocity[:, :, :2] * direction[:, None]).sum(-1)
     airborne = env.scene["finger_contact"].data.force.norm(dim=-1) < 0.15
-    return (opposite.clamp_min(0) * airborne).sum(-1)
+    return (opposite.clamp_min(0) * airborne).sum(-1) * (command.norm(dim=-1) >= dead_speed)
 
 
 def tracking_score(squared_normalized_error, kernel="gaussian"):
@@ -278,11 +310,10 @@ def tracking_score(squared_normalized_error, kernel="gaussian"):
     raise ValueError(f"Unknown tracking kernel: {kernel}")
 
 
-def tracking(env, angular=False, linear_width=0.04, angular_width=0.225, kernel="gaussian"):
+def tracking(env, angular=False, linear_width=0.10, angular_width=0.225, kernel="gaussian"):
     error = mdp.walking_velocity(env) - env.command_manager.get_command("twist")
     if angular:
         return tracking_score(error[:, 2].square() / angular_width**2, kernel) * float(env.common_step_counter >= 18000)
-    # Scale the paper's kernel to our lower command range (0.05 rather than 0.16).
     return tracking_score(error[:, :2].square().sum(-1) / linear_width**2, kernel)
 
 
@@ -322,4 +353,10 @@ def privileged_state(env):
 
 
 def fallen(env):
-    return mdp.fallen(env) | (mdp.palm_contact(env) > 0)
+    quat = frame_quat(env, env.cfg.stance_frame_offset)
+    gravity = torch.zeros(env.num_envs, 3, device=env.device)
+    gravity[:, 2] = -1
+    gravity = quat_apply_inverse(quat, gravity)
+    roll = torch.atan2(-gravity[:, 1], -gravity[:, 2])
+    pitch = gravity[:, 0].clamp(-1, 1).asin()
+    return (roll.abs() > math.radians(35)) | (pitch.abs() > math.radians(30)) | (mdp.palm_contact(env) > 0)

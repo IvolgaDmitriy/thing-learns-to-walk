@@ -30,9 +30,9 @@ def play_env_cfg(right_cfg, hand: HandSide = "right"):
     reference = cfg.events["reset"].params["reference"]
     reference["root"] = list(mirror_root(reference["root"]))
     reference["frame_offset"] = list(mirror_root((0, 0, 0, *reference["frame_offset"]))[3:])
+    cfg.stance_frame_offset = tuple(reference["frame_offset"])
     reference["footprint"] = [[x, -y, z] for x, y, z in reference["footprint"]]
-    # Reward and fall frames are physical-side data, independent of actor input.
-    # Thumb owns a copied lift offset; Raised also has a termination offset.
+    # Reward and fall terms use the selected physical hand's stance frame.
     for terms in (cfg.rewards, cfg.terminations):
         for term in terms.values():
             if "offset" in term.params:
@@ -56,7 +56,7 @@ class HandPlaybackRunner(HandOnPolicyRunner):
         super().__init__(env, train_cfg, device=device)
         # The physical left model is checked above. Checkpoint weights must still
         # match the full right interface, including its assets, stance and timing.
-        self.interface = policy_interface(right_cfg)
+        self.interface = policy_interface(right_cfg, self.alg.get_policy())
 
     def learn(self, *args, **kwargs):
         raise RuntimeError("HandPlaybackRunner is inference-only; train on the right hand")

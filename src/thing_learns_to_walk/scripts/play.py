@@ -14,6 +14,7 @@ from mjlab.viewer import NativeMujocoViewer
 
 from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
 from thing_learns_to_walk.tasks import TASKS
+from thing_learns_to_walk.tasks.flat.actor import configure_checkpoint_actor
 from thing_learns_to_walk.viewer.viewer import HandVelocityViewer
 
 
@@ -49,8 +50,10 @@ def main():
     right_cfg.seed = args.seed
     right_cfg.commands["twist"].heading_hold = args.heading_hold
     right_cfg.commands["twist"].debug_vis = args.viewer != "none"
-    cfg = play_env_cfg(right_cfg, args.hand)
     agent = load_rl_cfg(args.task)
+    if args.agent == "trained":
+        configure_checkpoint_actor(right_cfg, agent, args.checkpoint)
+    cfg = play_env_cfg(right_cfg, args.hand)
     env = ManagerBasedRlEnv(cfg, device=args.device, render_mode="rgb_array" if args.video else None)
     viewer = None
     server = None

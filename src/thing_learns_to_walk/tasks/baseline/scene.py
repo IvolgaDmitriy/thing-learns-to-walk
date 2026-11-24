@@ -21,6 +21,8 @@ from .robot import get_walking_hand_cfg
 @dataclass(kw_only=True)
 class HandVelocityEnvCfg(ManagerBasedRlEnvCfg):
     policy_variant: str = "baseline"
+    stance_frame_offset: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    """Quaternion mapping stance-frame V vectors into the native palm frame."""
     hand_side: tyro.conf.Suppress[Literal["right", "left"]] = "right"
 
 

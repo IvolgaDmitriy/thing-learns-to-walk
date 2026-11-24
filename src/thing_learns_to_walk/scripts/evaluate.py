@@ -16,6 +16,7 @@ from thing_learns_to_walk.policy import file_sha256
 from thing_learns_to_walk.runner import HandOnPolicyRunner
 from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.tasks.baseline import mdp
+from thing_learns_to_walk.tasks.flat.actor import configure_checkpoint_actor
 
 COMMANDS = (
     (0.0, 0.0, 0.0),
@@ -33,6 +34,18 @@ def sampled_rows(values, counts):
     return [row if count > 0 else None for row, count in zip(values.tolist(), counts.tolist(), strict=True)]
 
 
+def command_gain(command, motion, counts, dt):
+    """Signed realized displacement along a held command / requested displacement."""
+    vx, vy, yaw = command
+    if vx or vy:
+        projected = (vx * motion[:, 0] + vy * motion[:, 1]) / (vx**2 + vy**2)
+    elif yaw:
+        projected = motion[:, 2] / yaw
+    else:
+        return [None] * len(counts)
+    return sampled_rows(projected / (counts.clamp_min(1) * dt), counts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
@@ -41,38 +54,53 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--num-envs-per-command", type=int, default=16)
     parser.add_argument("--seconds", type=float, default=30)
-    parser.add_argument("--speed", type=float, default=0.02)
+    parser.add_argument("--speed", type=float, default=0.10)
     parser.add_argument("--yaw-rate", type=float, default=0.2)
     parser.add_argument("--seed", type=int, default=43)
     parser.add_argument("--heading-hold", action="store_true")
+    parser.add_argument(
+        "--randomization-level",
+        type=float,
+        default=0.0,
+        help="Fixed DR strength in [0, 1]; zero selects nominal playback",
+    )
     parser.add_argument(
         "--gait-trace",
         action="store_true",
         help="Save finger amplitude, rhythm and loaded-site motion",
     )
     args = parser.parse_args()
-    command_values = tuple(
-        (x * args.speed / 0.02, y * args.speed / 0.02, yaw * args.yaw_rate / 0.2) for x, y, yaw in COMMANDS
-    )
     if not 1 < args.seconds < float("inf") or args.num_envs_per_command < 1:
         parser.error("Use more than one second and at least one world per command")
     torch.set_num_threads(4)
     torch.manual_seed(args.seed)
     n = args.num_envs_per_command
-    cfg = load_env_cfg(args.task, play=True)
-    cfg.scene.num_envs = len(COMMANDS) * n
-    if not (0 < args.speed <= cfg.commands["twist"].max_linear_speed):
+    if not 0 <= args.randomization_level <= 1:
+        parser.error("--randomization-level must be in [0, 1]")
+    cfg = load_env_cfg(args.task, play=args.randomization_level == 0)
+    agent = load_rl_cfg(args.task)
+    configure_checkpoint_actor(cfg, agent, args.checkpoint)
+    twist_cfg = cfg.commands["twist"]
+    command_values = tuple(
+        (x * args.speed / 0.02, y * args.speed / 0.02, yaw * args.yaw_rate / 0.2)
+        for x, y, yaw in COMMANDS
+        if not (twist_cfg.forward_only and x < 0)
+    )
+    cfg.scene.num_envs = len(command_values) * n
+    if not (0 < args.speed <= min(twist_cfg.max_linear_speed, *twist_cfg.limits[:2])):
         parser.error("--speed must be positive and within the task's linear command range")
     if not (0 < args.yaw_rate <= cfg.commands["twist"].limits[2]):
         parser.error("--yaw-rate must be positive and within the task's yaw command range")
     cfg.seed = args.seed
     cfg.commands["twist"].heading_hold = args.heading_hold
     cfg.commands["twist"].debug_vis = False
-    cfg.events["reset"].params.update(joint_noise=0.015, yaw_range=3.14159)
+    cfg.terminations.pop("time_out", None)
+    cfg.randomization.mode = "fixed" if args.randomization_level else "off"
+    cfg.randomization.final_level = args.randomization_level
+    cfg.randomization.nominal_fraction = 0
     env = ManagerBasedRlEnv(cfg, device=args.device)
     try:
         wrapper = RslRlVecEnvWrapper(env, clip_actions=1.0)
-        agent = load_rl_cfg(args.task)
         agent.upload_model = False
         runner = HandOnPolicyRunner(wrapper, asdict(agent), device=env.device)
         runner.load(args.checkpoint, load_cfg={"actor": True})
@@ -81,9 +109,19 @@ def main():
         term = env.command_manager.get_term("twist")
         for i, command in enumerate(command_values):
             term.set_command(*command, env_ids=torch.arange(i * n, (i + 1) * n, device=env.device))
-        env.reset()
+        obs, _ = wrapper.reset()
+        from thing_learns_to_walk.common.privileged import randomization_snapshot
+
+        initial_randomization = randomization_snapshot(env)
         initial_position = env.scene["robot"].data.root_link_pos_w.clone()
         initial_heading = mdp.walking_heading(env).clone()
+        cumulative_yaw = torch.zeros_like(initial_heading)
+        maximum_yaw = torch.zeros_like(initial_heading)
+        cross_track = torch.zeros_like(initial_heading)
+        norm_xy = commands[:, :2].norm(dim=-1).clamp_min(1e-9)
+        left_x, left_y = -commands[:, 1] / norm_xy, commands[:, 0] / norm_xy
+        c, s = initial_heading.cos(), initial_heading.sin()
+        world_left = torch.stack((c * left_x - s * left_y, s * left_x + c * left_y), dim=-1)
         paths = []
         path_times = []
         active = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
@@ -94,7 +132,11 @@ def main():
         count = torch.zeros(env.num_envs, device=env.device)
         steps = torch.zeros(env.num_envs, 5, device=env.device)
         cycle_sensor = env.scene["finger_contact"]
+        pad = env.scene["pad_contact"] if any(s.name == "pad_contact" for s in cfg.scene.sensors) else None
+        invalid_support_time = torch.zeros(env.num_envs, 5, device=env.device)
+        max_unloaded = torch.zeros_like(invalid_support_time)
         physics_steps = torch.zeros_like(steps) if hasattr(cycle_sensor, "cycles") else None
+        clipped_action_fraction_sum = torch.zeros_like(count)
         delta2 = torch.zeros_like(count)
         palm = torch.zeros_like(count)
         contact_time = torch.zeros(env.num_envs, 5, device=env.device)
@@ -116,7 +158,11 @@ def main():
         if args.gait_trace:
             from thing_learns_to_walk.diagnostics.diagnostics import ControlTrace
 
-            control_trace = ControlTrace(env, duration_s=args.seconds, command_groups=7)
+            speed_xy = commands[:, :2].norm(dim=-1)
+            command_angle = torch.atan2(commands[:, 1], commands[:, 0])
+            world_positions, command_bearings = [], []
+            tip_heights, distal_airborne = [], []
+            control_trace = ControlTrace(env, duration_s=args.seconds, command_groups=len(command_values))
             site_ids, _ = env.scene["robot"].find_sites("right_finger[1-5]_tip")
             reference = cfg.events["reset"].params.get("reference", {})
             offset = torch.tensor(reference.get("frame_offset", (0.5, 0.5, 0.5, -0.5)), device=env.device).expand(
@@ -124,41 +170,57 @@ def main():
             )
         with torch.inference_mode():
             for step in range(round(args.seconds / env.step_dt)):
+                old_qualified = pad.qualified.clone() if pad is not None else None
                 old_cycles = cycle_sensor.cycles.count.clone() if physics_steps is not None else None
                 old_pos = env.scene["robot"].data.root_link_pos_w.clone()
                 old_yaw = mdp.walking_heading(env)
                 old_target = env.action_manager.get_term("joint_pos").target.clone()
                 policy_commands = term.command.clone()
-                obs, _, done, _ = wrapper.step(policy(wrapper.get_observations()))
+                action = policy(obs)
+                clipped = (action.abs() > wrapper.clip_actions).float().mean(-1)
+                obs, _, done, _ = wrapper.step(action)
                 duration[active & done.bool()] = (step + 1) * env.step_dt
                 active &= ~done.bool()
+                dyaw = mdp.walking_heading(env) - old_yaw
+                yaw_step = torch.atan2(dyaw.sin(), dyaw.cos())
+                cumulative_yaw[active] += yaw_step[active]
+                maximum_yaw = torch.maximum(maximum_yaw, cumulative_yaw.abs())
+                travel_xy = env.scene["robot"].data.root_link_pos_w[:, :2] - initial_position[:, :2]
+                lateral_error = (travel_xy * world_left).sum(-1).abs()
+                cross_track[active] = torch.maximum(cross_track[active], lateral_error[active])
                 if args.gait_trace:
                     control_trace.record((step + 1) * env.step_dt, active, old_target, commands, policy_commands)
                 if step >= round(1 / env.step_dt):
+                    clipped_action_fraction_sum[active] += clipped[active]
                     velocity = mdp.walking_velocity(env)
                     velocity_sum[active] += velocity[active]
                     error[active] += (velocity - commands)[active].abs()
                     difference = env.scene["robot"].data.root_link_pos_w - old_pos
-                    dyaw = mdp.walking_heading(env) - old_yaw
                     c, s = old_yaw.cos(), old_yaw.sin()
                     delta = torch.stack(
                         (
                             c * difference[:, 0] + s * difference[:, 1],
                             -s * difference[:, 0] + c * difference[:, 1],
-                            torch.atan2(dyaw.sin(), dyaw.cos()),
+                            yaw_step,
                         ),
                         dim=-1,
                     )
                     motion[active] += delta[active]
                     contact = env.scene["finger_contact"]
                     touchdown = contact.compute_first_contact(env.step_dt) & (contact.data.last_air_time >= 0.06)
+                    if pad is not None:
+                        touchdown = pad.qualified & ~old_qualified
+                        invalid_support_time[active] += (pad.invalid_force[active] >= pad.cfg.force_on_n).float()
+                        max_unloaded[active] = torch.maximum(max_unloaded[active], pad.unloaded_time[active])
                     steps[active] += touchdown[active].float()
                     if physics_steps is not None:
                         physics_steps[active] += (cycle_sensor.cycles.count - old_cycles)[active].clamp_min(0)
                     target = env.action_manager.get_term("joint_pos").target
                     delta2[active] += (target - old_target)[active].square().mean(dim=-1)
                     palm[active] += mdp.palm_contact(env)[active]
-                    contact_time[active] += (contact.data.found[active] > 0).float()
+                    contact_time[active] += (
+                        pad.qualified[active].float() if pad is not None else (contact.data.found[active] > 0).float()
+                    )
                     minimum_alignment[active] = torch.minimum(
                         minimum_alignment[active], mdp.palm_alignment(env)[active]
                     )
@@ -189,9 +251,16 @@ def main():
                         relative = robot.site_pos_w[:, site_ids] - robot.root_link_pos_w[:, None]
                         position = quat_apply_inverse(frame[:, None].expand(-1, 5, -1), relative)
                         position[~active] = float("nan")
+                        xy = torch.cat((robot.root_link_pos_w[:, None, :2], robot.site_pos_w[:, site_ids, :2]), dim=1)
+                        xy[~active] = float("nan")
+                        world_positions.append(xy)
+                        tip_heights.append(robot.site_pos_w[:, site_ids, 2].clone())
+                        distal_airborne.append((contact.data.found == 0) & active[:, None])
+                        command_bearings.append(mdp.walking_heading(env) + command_angle)
                         gait_positions.append(position)
                         gait_touchdowns.append(touchdown & active[:, None])
-                        gait_loaded.append((contact.data.force.norm(dim=-1) >= 0.15) & active[:, None])
+                        loaded = pad.qualified if pad is not None else contact.data.force.norm(dim=-1) >= 0.15
+                        gait_loaded.append(loaded & active[:, None])
                         gait_speed.append(robot.site_lin_vel_w[:, site_ids, :2].norm(dim=-1))
                         gait_times.append((step + 1) * env.step_dt)
                 if step % 250 == 0:
@@ -217,7 +286,7 @@ def main():
 
         gait_summary = {}
         if args.gait_trace:
-            from thing_learns_to_walk.diagnostics.gait_metrics import summarize_gait
+            from thing_learns_to_walk.diagnostics.gait_metrics import summarize_gait, sustained_translation, swing_steps
 
             def trace_array(values, shape, dtype=np.float32):
                 return torch.stack(values).cpu().numpy() if values else np.empty(shape, dtype=dtype)
@@ -229,7 +298,29 @@ def main():
                 "loaded": trace_array(gait_loaded, (0, env.num_envs, 5), bool),
                 "world_speed_xy": trace_array(gait_speed, (0, env.num_envs, 5)),
             }
-            gait_summary = summarize_gait(**gait_arrays)
+            gait_summary = summarize_gait(**gait_arrays, reference=reference["footprint"])
+            coordinates = trace_array(world_positions, (0, env.num_envs, 6, 2))
+            bearings = trace_array(command_bearings, (0, env.num_envs))
+            gait_arrays["palm_and_tip_world_xy_m"] = coordinates
+            gait_arrays["command_world_bearing_rad"] = bearings
+            heights = trace_array(tip_heights, (0, env.num_envs, 5))
+            airborne = trace_array(distal_airborne, (0, env.num_envs, 5), bool)
+            gait_arrays.update(tip_world_z_m=heights, distal_airborne=airborne)
+            gait_summary.update(
+                swing_steps(gait_arrays["times"], coordinates[:, :, 1:], heights, airborne, gait_arrays["loaded"])
+            )
+            gait_summary["sustained_translation_by_env"] = [
+                sustained_translation(
+                    gait_arrays["times"],
+                    coordinates[:, world],
+                    bearings[:, world],
+                    gait_arrays["touchdowns"][:, world],
+                    speed,
+                    args.seconds,
+                    survived,
+                )
+                for world, (speed, survived) in enumerate(zip(speed_xy.tolist(), active.tolist(), strict=True))
+            ]
             gait_summary["control_diagnostics_by_env"] = control_trace.save(args.output)
             args.output.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(args.output / "gait_trace.npz", **gait_arrays)
@@ -260,6 +351,8 @@ def main():
             result = {
                 **{key: value[ids] for key, value in gait_summary.items()},
                 "command": command,
+                "max_abs_heading_change_deg_by_env": torch.rad2deg(maximum_yaw[ids]).tolist(),
+                "max_cross_track_m_by_env": cross_track[ids].tolist() if command[0] or command[1] else None,
                 "requested_duration_s": args.seconds,
                 "policy_hz": 1 / env.step_dt,
                 "heading_hold": args.heading_hold,
@@ -267,6 +360,9 @@ def main():
                 if args.gait_trace
                 else None,
                 "evaluation_scope": "first_episode_only",
+                "velocity_frame": "stance-calibrated V",
+                "displacement_frame": "world XY projected onto instantaneous V heading",
+                "randomization_level": args.randomization_level,
                 "stochastic_actions": False,
                 "mean_velocity": (velocity_sum[ids].sum(0) / samples).tolist() if samples else None,
                 "mean_displacement_velocity": (motion[ids].sum(0) / (samples * env.step_dt)).tolist()
@@ -300,10 +396,25 @@ def main():
                 "evaluated_samples": samples.item(),
                 "survival_fraction": active[ids].float().mean().item(),
                 "failures": (~active[ids]).sum().item(),
+                "actor_clipped_fraction_by_env": sampled_rows(
+                    clipped_action_fraction_sum[ids] / count[ids].clamp_min(1), count[ids]
+                ),
+                "command_gain_by_env": command_gain(command, distance, count[ids], env.step_dt),
                 "target_change_rms_rad": (delta2[ids].sum() / samples).sqrt().item() if samples else None,
                 "palm_contact_fraction": (palm[ids].sum() / samples).item() if samples else None,
                 "motion_check_fraction": passed.float().mean().item(),
             }
+            if pad is not None:
+                result.update(
+                    contact_definition=(
+                        f"pad/tip region; normal load hysteresis {pad.cfg.force_on_n}/{pad.cfg.force_off_n} N; "
+                        f"continuous load >={1000 * pad.cfg.minimum_contact_s:g} ms"
+                    ),
+                    invalid_distal_support_fraction_by_env=sampled_rows(
+                        invalid_support_time[ids] / count[ids, None].clamp_min(1), count[ids]
+                    ),
+                    max_unloaded_s_per_finger_by_env=sampled_rows(max_unloaded[ids], count[ids]),
+                )
             results.append(result)
             print(json.dumps(result), flush=True)
         args.output.mkdir(parents=True, exist_ok=True)
@@ -314,6 +425,7 @@ def main():
             commands=commands.cpu().numpy(),
         )
         (args.output / "evaluation.json").write_text(json.dumps(results, indent=2))
+        (args.output / "randomization-samples.json").write_text(json.dumps(initial_randomization, indent=2))
         (args.output / "evaluation-config.json").write_text(
             json.dumps(
                 {**vars(args), "output": str(args.output), "checkpoint_sha256": file_sha256(Path(args.checkpoint))},

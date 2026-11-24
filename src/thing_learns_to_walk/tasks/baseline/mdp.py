@@ -20,33 +20,25 @@ def moving_command(env):
     return (command[:, :2].norm(dim=-1) > 0.002) | (command[:, 2].abs() > 0.02)
 
 
+def walking_frame_quat(env):
+    quat = env.scene["robot"].data.root_link_quat_w
+    offset = torch.tensor(env.cfg.stance_frame_offset, device=env.device).expand_as(quat)
+    return quat_mul(quat, offset)
+
+
 def walking_heading(env):
     forward = torch.zeros(env.num_envs, 3, device=env.device)
-    forward[:, 2] = -1
-    forward = quat_apply(env.scene["robot"].data.root_link_quat_w, forward)
+    forward[:, 0] = 1
+    forward = quat_apply(walking_frame_quat(env), forward)
     return torch.atan2(forward[:, 1], forward[:, 0])
 
 
 def walking_velocity(env):
     robot = env.scene["robot"]
-    yaw = walking_heading(env)
-    c, s = yaw.cos(), yaw.sin()
-    v = robot.data.root_link_lin_vel_w
-    forward = torch.zeros(env.num_envs, 3, device=env.device)
-    forward[:, 2] = -1
-    forward = quat_apply(robot.data.root_link_quat_w, forward)
-    derivative = torch.cross(robot.data.root_link_ang_vel_w, forward, dim=-1)
-    heading_rate = (forward[:, 0] * derivative[:, 1] - forward[:, 1] * derivative[:, 0]) / forward[:, :2].square().sum(
-        -1
-    ).clamp_min(0.1)
-    return torch.stack(
-        (
-            c * v[:, 0] + s * v[:, 1],
-            -s * v[:, 0] + c * v[:, 1],
-            heading_rate,
-        ),
-        dim=-1,
-    )
+    quat = walking_frame_quat(env)
+    linear = quat_apply_inverse(quat, robot.data.root_link_lin_vel_w)
+    angular = quat_apply_inverse(quat, robot.data.root_link_ang_vel_w)
+    return torch.cat((linear[:, :2], angular[:, 2:3]), dim=-1)
 
 
 class HandVelocityCommand(CommandTerm):
@@ -133,12 +125,14 @@ class HandVelocityCommand(CommandTerm):
         self._apply_heading_hold(env_ids)
 
     def set_command(self, vx, vy=0.0, yaw_rate=0.0, env_ids=None):
-        """Hold a palm-heading-frame command, including through episode resets."""
+        """Hold a stance-frame command, including through episode resets."""
         values = torch.tensor([vx, vy, yaw_rate], device=self.device)
         if not torch.isfinite(values).all():
             raise ValueError("Command velocities must be finite")
         limits = torch.tensor(self.cfg.limits, device=self.device)
         values = values.clamp(-limits, limits)
+        if self.cfg.forward_only:
+            values[0].clamp_(min=0)
         speed = values[:2].norm().clamp_min(1e-6)
         values[:2] *= (self.cfg.max_linear_speed / speed).clamp(max=1)
         values = torch.where(values.abs() < 1e-6, torch.zeros_like(values), values)
@@ -164,7 +158,7 @@ class HandVelocityCommand(CommandTerm):
 
         with server.gui.add_folder(f"{name.capitalize()} joystick"):
             server.gui.add_markdown(
-                "**Palm heading frame · vx / vy / yaw rate**\n\n"
+                "**Stance frame V · vx / vy / yaw rate**\n\n"
                 "Left stick: forward/back and sideways. Right stick X: turn. "
                 "Commands stay held when you release the stick and through resets. "
                 "Reset both sticks to stop.\n\n"
@@ -191,10 +185,7 @@ class HandVelocityCommand(CommandTerm):
         import numpy as np
 
         robot = self._env.scene["robot"]
-        forward = torch.zeros(self.num_envs, 3, device=self.device)
-        forward[:, 2] = -1
-        forward = quat_apply(robot.data.root_link_quat_w, forward)
-        yaw = torch.atan2(forward[:, 1], forward[:, 0]).cpu().numpy()
+        quat = walking_frame_quat(self._env)
         positions = robot.data.root_link_pos_w.cpu().numpy()
         targets = self.requested_command.cpu().numpy()
         measured = walking_velocity(self._env).cpu().numpy()
@@ -209,12 +200,12 @@ class HandVelocityCommand(CommandTerm):
                 self._readout.content += f"\n\n**Policy yaw command** {self.command[idx, 2].item():+.3f} rad/s"
         for idx in visualizer.get_env_indices(self.num_envs):
             start = positions[idx] + np.array([0.0, 0.0, 0.07])
-            c, s = np.cos(yaw[idx]), np.sin(yaw[idx])
             for velocity, color in (
                 (targets[idx], (0.2, 0.3, 1.0, 0.9)),
                 (measured[idx], (0.0, 0.9, 1.0, 0.9)),
             ):
-                direction = np.array([c * velocity[0] - s * velocity[1], s * velocity[0] + c * velocity[1], 0.0])
+                local = torch.tensor([velocity[0], velocity[1], 0.0], device=self.device, dtype=quat.dtype)
+                direction = quat_apply(quat[idx : idx + 1], local[None])[0].cpu().numpy()
                 visualizer.add_arrow(start, start + 2 * direction, color=color, width=0.003)
             for velocity, color in (
                 (targets[idx], (0.1, 0.6, 0.1, 0.9)),
@@ -239,6 +230,7 @@ class HandVelocityCommandCfg(CommandTermCfg):
     limits: tuple[float, float, float] = (0.025, 0.025, 0.25)
     max_linear_speed: float = 0.025
     stand_fraction: float = 0.1
+    forward_only: bool = False
     fixed_command: tuple[float, float, float] | None = None
     heading_hold: bool = False
     heading_hold_gain: float = 1.0
@@ -265,6 +257,7 @@ class HandVelocityCommandCfg(CommandTermCfg):
             not all(math.isfinite(v) for v in self.fixed_command)
             or any(abs(v) > limit for v, limit in zip(self.fixed_command, self.limits, strict=True))
             or math.hypot(*self.fixed_command[:2]) > self.max_linear_speed + 1e-8
+            or (self.forward_only and self.fixed_command[0] < 0)
         ):
             raise ValueError("Fixed command exceeds velocity limits")
 

@@ -33,14 +33,24 @@ CRAB_Q = (
     0.65,
 )
 ROOT_HEIGHT = 0.093
+PAPER_PAYLOAD_MASS = 0.08
 
 
-def floating_hand_spec(stiffness_scale=1.0, hand_side="right"):
+def floating_hand_spec(stiffness_scale=1.0, hand_side="right", payload_mass=0.0, friction=0.8):
     spec = load_spec(hand_side)
     defaults = mujoco.MjSpec().option
     for field in ("integrator", "iterations", "jacobian", "tolerance"):
         setattr(spec.option, field, getattr(defaults, field))
     spec.body("right_palm_link").add_freejoint(name="floating_palm")
+    if payload_mass:
+        # The paper supplies mass, not module CAD. Use an explicit lumped payload
+        # 25 mm dorsally from the palm, with a 15 mm sphere's principal inertia.
+        spec.body("right_palm_link").add_body(
+            name="dorsal_payload",
+            mass=payload_mass,
+            ipos=(0.0, -0.025 if hand_side == "right" else 0.025, 0.0),
+            inertia=(0.4 * payload_mass * 0.015**2,) * 3,
+        )
     # Experimental hardware-response hypothesis from arXiv:2609.17172, Table II.
     # Our Hand 2 has not been measured: keep this opt-in and retain force limits.
     # sqrt(k) on damping preserves the original second-order damping ratio.
@@ -61,7 +71,7 @@ def floating_hand_spec(stiffness_scale=1.0, hand_side="right"):
     for geom in spec.geoms:
         if geom.contype or geom.conaffinity:
             geom.group = 3  # Keep collision overlays out of normal renders.
-            geom.friction = (0.8, 0.005, 0.0001)
+            geom.friction = (friction, 0.005, 0.0001)
             geom.solref = (0.008, 1.0)
             geom.condim = 3
             geom.priority = 1

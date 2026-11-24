@@ -25,17 +25,18 @@ def _plain(value):
     return value
 
 
-def policy_interface(cfg) -> dict:
+def policy_interface(cfg, actor_model=None) -> dict:
     """Describe inputs, actions, frames, stance, model and actuator timing.
 
-    Flat and Thumb share an inference interface and allow staged fine-tuning.
-    Raised has a different stance and must not silently accept those weights.
+    Baseline and Flat share actor dimensions; reset/controller variants are checked.
+    Command sampling ranges are training distributions, not actor tensor semantics.
     """
     robot = cfg.scene.entities["robot"]
     actor = cfg.observations["actor"]
     terms = {}
     for name, term in actor.terms.items():
         data = asdict(term)
+        data["func"] = getattr(term.func, "nominal_observation", term.func)
         data.pop("noise", None)  # Training corruption does not change the interface.
         if actor.history_length is not None:
             data["history_length"] = actor.history_length
@@ -49,8 +50,16 @@ def policy_interface(cfg) -> dict:
         )
         if path.suffix in {".xml", ".stl", ".STL"}
     }
-    return {
-        "schema_version": 1,
+    actuators = [_plain(asdict(item)) for item in robot.articulation.actuators]
+    nominal_delay = getattr(cfg, "nominal_motor_delay_steps", None)
+    if nominal_delay is not None:
+        for actuator in actuators:
+            if not actuator["delay_min_lag"] <= nominal_delay <= actuator["delay_max_lag"]:
+                raise ValueError("Nominal motor delay must lie inside the configured delay envelope")
+            actuator["delay_min_lag"] = actuator["delay_max_lag"] = nominal_delay
+            actuator["delay_hold_prob"] = 0.0
+    interface = {
+        "schema_version": 2,
         "mjlab_version": version("mjlab"),
         "joint_order": list(robot.init_state.joint_pos),
         "default_joint_pos": list(robot.init_state.joint_pos.values()),
@@ -62,15 +71,19 @@ def policy_interface(cfg) -> dict:
         "actions": _plain(asdict(cfg.actions["joint_pos"])),
         "action_mapping": "bounded_accumulated_tanh_v1",
         "spec_parameters": _plain(getattr(robot.spec_fn, "keywords", {})),
-        "actuators": [_plain(asdict(item)) for item in robot.articulation.actuators],
-        "command_frame": "palm heading: native -Z projected onto world XY; +Y left; yaw CCW",
+        "actuators": actuators,
+        "command_frame": "stance V: q_V = q_palm * q_offset; linear x/y and angular z components",
+        "stance_frame_offset": list(cfg.stance_frame_offset),
         "command_units": ["m/s", "m/s", "rad/s"],
-        "command_limits": list(cfg.commands["twist"].limits),
-        "max_linear_speed": cfg.commands["twist"].max_linear_speed,
         "physics_dt": cfg.sim.mujoco.timestep,
         "decimation": cfg.decimation,
         "assets_sha256": assets,
     }
+    activation = getattr(actor_model, "actor_mean_activation", "identity")
+    if activation != "identity":
+        # Nonparametric output transforms cannot be inferred from state shapes.
+        interface["actor_mean_activation"] = activation
+    return interface
 
 
 def validate_interface(expected: dict, actual: dict) -> None:

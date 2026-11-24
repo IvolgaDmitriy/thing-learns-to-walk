@@ -1,1 +1,1 @@
-"""Flat stance with refined tracking and stop rewards."""
+"""Baseline-derived experiments in support and quiet stopping."""

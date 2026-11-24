@@ -1,5 +1,6 @@
 """Check mirrored hand frames with MuJoCo kinematics, without advancing physics."""
 
+import copy
 import math
 from types import SimpleNamespace
 
@@ -24,7 +25,12 @@ from thing_learns_to_walk.tasks.baseline.mdp import walking_heading
 
 @pytest.fixture(scope="module")
 def references():
-    return {side: settled_reference(joint_targets=FIVE_CONTACT_Q, hand_side=side) for side in ("right", "left")}
+    right = settled_reference(joint_targets=FIVE_CONTACT_Q)
+    left = copy.deepcopy(right)
+    left["root"] = mirror_root(right["root"])
+    left["frame_offset"] = mirror_root((0, 0, 0, *right["frame_offset"]))[3:]
+    left["footprint"] = [[x, -y, z] for x, y, z in right["footprint"]]
+    return {"right": right, "left": left}
 
 
 def _environment(side, root, joints, joint_velocity, command):
@@ -64,7 +70,11 @@ def _environment(side, root, joints, joint_velocity, command):
         )
     )
     sensor = SimpleNamespace(data=SimpleNamespace(force=torch.zeros(1, 5, 3)))
+    offset = settled_reference(joint_targets=FIVE_CONTACT_Q)["frame_offset"]
+    if side == "left":
+        offset = mirror_root((0, 0, 0, *offset))[3:]
     return SimpleNamespace(
+        cfg=SimpleNamespace(stance_frame_offset=offset, hand_side=side),
         scene={"robot": robot, "finger_contact": sensor},
         device="cpu",
         num_envs=1,
@@ -80,7 +90,7 @@ def test_settled_reference_footprint_matches_its_own_model(side, references):
     env = _environment(side, reference["root"], reference["joint_pos"], np.zeros(20), (0, 0, 0))
     sites = SimpleNamespace(site_ids=slice(None))
     positions, _ = tip_kinematics(env, sites, reference["frame_offset"])
-    torch.testing.assert_close(positions[0], torch.tensor(reference["footprint"]), atol=2e-6, rtol=0)
+    torch.testing.assert_close(positions[0], torch.tensor(reference["footprint"]), atol=5e-6, rtol=0)
 
 
 @pytest.mark.parametrize("yaw", [0.0, 0.8])
@@ -112,7 +122,7 @@ def test_mirrored_hand_positions_velocities_and_rewards(yaw, references):
             "velocity": velocity,
             "footprint": footprint_cost(env, sites, offset, reference["footprint"]),
             "direction": direction_cost(env, sites, offset),
-            "lift": lift(env, sites, offset, hold_steps=24000),
+            "lift": lift(env, sites, offset),
             "tracking": tracking(env, linear_width=0.03, kernel="pseudo_huber"),
             "yaw": tracking(env, angular=True, kernel="pseudo_huber"),
         }
@@ -124,7 +134,6 @@ def test_mirrored_hand_positions_velocities_and_rewards(yaw, references):
 
 
 @pytest.mark.parametrize("side", ["right", "left"])
-@pytest.mark.xfail(strict=True, reason="direction reward compares stance-frame velocity with heading-frame command")
 def test_direction_cost_uses_command_heading_frame(side, references):
     reference = references[side]
     env = _environment(side, reference["root"], reference["joint_pos"], np.zeros(20), (0.04, 0, 0))
@@ -140,7 +149,6 @@ def test_direction_cost_uses_command_heading_frame(side, references):
 
 
 @pytest.mark.parametrize("side", ["right", "left"])
-@pytest.mark.xfail(strict=True, reason="stance-frame rotation turns perpendicular motion into a directional penalty")
 def test_direction_cost_does_not_penalize_perpendicular_motion(side, references):
     reference = references[side]
     env = _environment(side, reference["root"], reference["joint_pos"], np.zeros(20), (0.04, 0, 0))

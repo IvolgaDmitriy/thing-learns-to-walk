@@ -39,6 +39,10 @@ def control_summary(data, after_s=1.0):
         def quantile(values, p=0.99, valid=valid, env=env):
             return np.nanquantile(np.abs(values[valid, env]), p, axis=0).tolist()
 
+        target = data["target"][valid, env]
+        lower, upper = data["joint_limits"].T
+        at_limit = (target <= lower + 1e-6) | (target >= upper - 1e-6)
+
         velocity_error = data["base_velocity"] - data["commands"]
         tail_start = max(after_s, end_time - 10)
         tail_valid = valid & (t > end_time - 10)
@@ -56,6 +60,7 @@ def control_summary(data, after_s=1.0):
                 else None,
                 "velocity_rmse_xy_yaw": rms(velocity_error),
                 "velocity_abs_error_p99_xy_yaw": quantile(velocity_error),
+                "policy_target_at_limit_fraction": at_limit.mean(axis=0).tolist(),
                 "motor_tracking_rmse_rad": rms(data["motor_target"] - data["joint_pos"]),
                 "motor_tracking_abs_error_max_rad": quantile(data["motor_target"] - data["joint_pos"], 1),
                 "policy_target_tracking_rmse_rad": rms(data["target"] - data["joint_pos"]),

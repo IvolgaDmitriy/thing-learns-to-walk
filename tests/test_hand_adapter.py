@@ -116,10 +116,15 @@ class InferenceEnv:
         self.unwrapped = self
         self.num_envs = 2
         self.num_actions = 20
+        self.device = "cpu"
         self.common_step_counter = 0
 
     def get_observations(self):
-        return TensorDict({"actor": torch.zeros(2, 392), "critic": torch.zeros(2, 96)}, batch_size=[2])
+        dim = 295 if "domain_state" in self.cfg.observations["critic"].terms else 96
+        return TensorDict({"actor": torch.zeros(2, 392), "critic": torch.zeros(2, dim)}, batch_size=[2])
+
+    def reset(self):
+        return self.get_observations(), {}
 
 
 @pytest.mark.parametrize("task", TASKS)
@@ -170,9 +175,11 @@ def test_playback_validates_physical_and_canonical_interfaces(tmp_path):
     physical.actions["joint_pos"].scale *= 2
     with pytest.raises(ValueError, match="actions"):
         HandPlaybackRunner(InferenceEnv(physical), agent, cfg)
-    raised = TASKS["WujiHand2-Raised"](num_envs=2, play=True)
-    original = HandOnPolicyRunner(InferenceEnv(raised), asdict(load_rl_cfg("WujiHand2-Raised")))
-    checkpoint = tmp_path / "raised.pt"
+    altered = TASKS["WujiHand2-Flat"](num_envs=2, play=True)
+    robot = altered.scene.entities["robot"]
+    robot.init_state.pos = (*robot.init_state.pos[:2], robot.init_state.pos[2] + 0.01)
+    original = HandOnPolicyRunner(InferenceEnv(altered), asdict(load_rl_cfg("WujiHand2-Flat")))
+    checkpoint = tmp_path / "altered.pt"
     original.save(str(checkpoint))
     runtime = HandPlaybackRunner(InferenceEnv(play_env_cfg(cfg, "left")), agent, cfg)
     with pytest.raises(ValueError, match="root_pose"):
@@ -193,3 +200,35 @@ def test_training_runner_rejects_left_environment_and_closes_it():
     with pytest.raises(ValueError, match="trained on the right"):
         runner.learn(1)
     assert closed
+
+
+def test_compatible_actor_transfer_keeps_global_clock_and_starts_a_fresh_critic(tmp_path):
+    base_cfg = TASKS["WujiHand2-Flat"](num_envs=2)
+    base_agent = load_rl_cfg("WujiHand2-Flat")
+    base_agent.actor.hidden_dims = base_agent.critic.hidden_dims = (16, 8)
+    source = HandOnPolicyRunner(InferenceEnv(base_cfg), asdict(base_agent))
+    source.env.common_step_counter = 192_000
+    source.current_learning_iteration = 8000
+    source.alg.get_policy().obs_normalizer.update(torch.randn(12, 392) + 0.6)
+    checkpoint = tmp_path / "baseline.pt"
+    source.save(str(checkpoint))
+
+    cfg = TASKS["WujiHand2-Flat"](num_envs=2)
+    agent = load_rl_cfg("WujiHand2-Flat")
+    agent.actor.hidden_dims = (16, 8)
+    agent.critic.hidden_dims = (32, 16)
+    agent.initial_checkpoint = str(checkpoint)
+    agent.initial_checkpoint_mode = "finetune"
+    target = HandOnPolicyRunner(InferenceEnv(cfg), asdict(agent))
+    for key, value in source.alg.get_policy().state_dict().items():
+        torch.testing.assert_close(value, target.alg.get_policy().state_dict()[key], atol=0, rtol=0)
+    assert target.initialization_mode == "finetune"
+    assert target.current_learning_iteration == 0
+    assert target.env.common_step_counter == 192_000
+    assert target.env.randomization_state.origin_step == 0
+    assert target.env.randomization_state.level == 1
+    assert not target.alg.optimizer.state
+    assert target.alg.critic.obs_normalizer.count == 0
+    assert target.alg.get_policy().obs_normalizer.until != 0
+    with pytest.raises(ValueError, match="critic is incompatible"):
+        target.load(str(checkpoint))

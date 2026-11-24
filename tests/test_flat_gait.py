@@ -15,8 +15,9 @@ from thing_learns_to_walk.tasks.flat.contact import PadContactSensor, PadContact
 from thing_learns_to_walk.tasks.flat.control import PreloadedPositionActuator, PreloadedPositionActuatorCfg
 
 
-def test_command_mixture_covers_pure_mixed_stop_and_held_commands():
+def test_immediate_mixture_covers_pure_mixed_stop_and_held_commands():
     cfg = load_env_cfg("WujiHand2-Flat").commands["twist"]
+    cfg.bootstrap_steps = cfg.mixed_ramp_steps = cfg.bootstrap_ramp_steps = 0
     env = SimpleNamespace(num_envs=4096, device="cpu", common_step_counter=0, step_dt=0.02)
     term = cfg.build(env)
     ids = torch.arange(env.num_envs)
@@ -43,6 +44,7 @@ def test_command_mixture_covers_pure_mixed_stop_and_held_commands():
 
 def test_optional_command_bootstrap_matches_baseline_then_blends_without_losing_held_commands():
     cfg = load_env_cfg("WujiHand2-Flat").commands["twist"]
+    cfg.mixed_ramp_steps = 0
     cfg.bootstrap_steps = cfg.bootstrap_ramp_steps = 36_000
     env = SimpleNamespace(num_envs=4096, device="cpu", common_step_counter=0, step_dt=0.02)
     term = cfg.build(env)
@@ -73,10 +75,8 @@ def test_optional_command_bootstrap_matches_baseline_then_blends_without_losing_
     assert cfg.build(env).bidirectional_fraction == 0.5
 
 
-def test_optional_mixed_ramp_introduces_both_signs_before_pure_modes_and_stops():
+def test_default_mixed_ramp_introduces_both_signs_before_pure_modes_and_stops():
     cfg = load_env_cfg("WujiHand2-Flat").commands["twist"]
-    cfg.bootstrap_steps = cfg.mixed_ramp_steps = 36_000
-    cfg.bootstrap_ramp_steps = 24_000
     env = SimpleNamespace(num_envs=8192, device="cpu", common_step_counter=0, step_dt=0.02)
     term = cfg.build(env)
     ids = torch.arange(env.num_envs)

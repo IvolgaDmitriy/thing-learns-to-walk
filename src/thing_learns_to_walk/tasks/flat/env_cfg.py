@@ -20,7 +20,7 @@ class FlatEnvCfg(RandomizedHandEnvCfg):
     gait: GaitCfg = field(default_factory=GaitCfg)
 
 
-def flat_env_cfg(num_envs=4096, play=False):
+def flat_env_cfg(num_envs=2048, play=False):
     base = baseline_env_cfg(num_envs, play)
     cfg = FlatEnvCfg(**{item.name: getattr(base, item.name) for item in fields(base)})
     cfg.policy_variant = "flat"
@@ -41,6 +41,8 @@ def flat_env_cfg(num_envs=4096, play=False):
     cfg.observations["critic"].terms["domain_state"] = ObservationTermCfg(func=FlatCriticState)
     cfg.rewards["track_xy"].weight = 2.0
     cfg.rewards["track_yaw"].weight = 1.0
+    cfg.rewards["footprint"].weight = -60.0
+    cfg.rewards["joint_acceleration"].weight = -5e-7
     cfg.rewards.update(gait_rewards())
     cfg.metrics.update(gait_metrics())
     return cfg

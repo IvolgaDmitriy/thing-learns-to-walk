@@ -16,8 +16,8 @@ class GaitCfg:
     stop_ramp_s: float = 0.3
     stop_linear_width: float = 0.03
     stop_yaw_width: float = 0.15
-    unloaded_timeout_s: float = 1.5
-    unloaded_ramp_s: float = 1.0
+    unloaded_timeout_s: float = 0.6
+    unloaded_ramp_s: float = 0.6
     soft_limit_margin: float = 0.05
 
     def validate(self):
@@ -147,10 +147,10 @@ def gait_rewards():
         "unloaded_fingers": RewardTermCfg(func=unloaded_fingers, weight=-0.10),
         "unsupported_tip_height": RewardTermCfg(
             func=unsupported_tip_height,
-            weight=0.0,
+            weight=-0.25,
             params={"asset_cfg": SceneEntityCfg("robot", site_names=("right_finger[1-5]_tip",))},
         ),
-        "joint_motion": RewardTermCfg(func=joint_motion, weight=0.0),
+        "joint_motion": RewardTermCfg(func=joint_motion, weight=-0.12),
         "soft_joint_limits": RewardTermCfg(func=soft_joint_limits, weight=-0.02),
     }
 

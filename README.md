@@ -12,7 +12,7 @@ Both support training, interactive playback and evaluation.
 ```bash
 uv sync --locked
 uv run --locked walk-list
-uv run --locked walk-train WujiHand2-Flat --env.scene.num-envs 4096
+uv run --locked walk-train WujiHand2-Flat
 uv run --locked walk-play WujiHand2-Flat --checkpoint path/to/model.pt --heading-hold
 ```
 

@@ -20,7 +20,7 @@ not the authors' released code or calibrated robot.
 | DR profile | `paper`, including the current IMU/palm extensions | Same |
 
 Baseline samples command components independently, allowing diagonal speeds up
-to approximately 0.226 m/s. Flat samples 15% exact stops; the remaining commands
+to approximately 0.226 m/s. In its final command distribution, Flat samples 15% exact stops; the remaining commands
 are equally split between mixed, pure longitudinal, pure lateral and pure yaw
 motions. Before yaw is enabled, the pure-yaw share becomes mixed translation.
 Both first expose translation; yaw commands and
@@ -28,18 +28,13 @@ yaw tracking start at policy step 18,000 (750 updates). Commands and tracking
 velocities use stance-calibrated frame V, which follows the palm after removing
 its nominal tilt. V does not remain horizontal as the body tilts.
 
-Flat also provides an optional command bootstrap, disabled by default. Set
-`env.commands.twist.bootstrap_steps` to sample Baseline's forward-biased
-component distribution first, with no pure-axis/turn modes or exact stops.
-An optional `mixed_ramp_steps` first blends this distribution into mixed
-bidirectional commands, introducing negative vx before pure modes and stops.
-`bootstrap_ramp_steps` then blends into the full Flat mixture at command
-resampling. All counters use policy steps; the limits and inherited yaw warmup
-stay fixed. All defaults are zero. Held commands and playback bypass sampling.
-Native restoration of the global step counter restores the blend; no previous
-policy is required. `Metrics/twist/bidirectional_fraction` reports the share of
-bidirectional sampling, while `Metrics/twist/full_mixture_fraction` reports the
-share that includes pure modes and stops.
+Flat starts with Baseline command sampling for 36,000 policy steps (1500 PPO
+updates). Over the next 36,000 steps it linearly introduces bidirectional mixed
+commands. From step 72,000 to 96,000 (updates 3000–4000) it blends into the final
+mixture with pure directions and exact stops. Each resampling uses the current
+global policy step. Held commands and playback bypass sampling.
+`Metrics/twist/bidirectional_fraction` and `Metrics/twist/full_mixture_fraction`
+record the two blend fractions.
 
 Physics runs at 200 Hz and the policy at 50 Hz. The position drive, 3 Hz target
 filter, nominal 20 ms command delay, joint speed limits and incremental action
@@ -77,12 +72,10 @@ internal phase is never an actor input. Baseline gates lift at planar command
 speed 0.02 m/s. The coefficient stays 6.25 through step 18,000, then decreases
 geometrically to 0.625 at step 54,000 (2250 updates).
 
-Flat inherits every Baseline reward function and parameter, including the Gaussian
-tracking widths and lift schedule. Its linear and yaw tracking weights are doubled
-to **2** and **1**, increasing the benefit of following commands relative to the
-gait costs. Other inherited weights remain unchanged. Pure yaw does not activate
-the inherited translation-gated lift. Tracking widths never narrow. Flat adds
-the following experimental costs:
+Flat uses the Baseline tracking widths, footprint geometry and translation-gated
+lift schedule. It doubles four inherited weights. Linear and yaw tracking use
+2 and 1, nominal fingertip footprint uses −60, and squared joint acceleration
+uses −5 × 10⁻⁷. Flat also applies these costs:
 
 | Term | Weight | Definition |
 | --- | ---: | --- |
@@ -90,9 +83,11 @@ the following experimental costs:
 | Stop target increment | -0.05 | Mean squared `tanh(clipped action)`, before target saturation |
 | Invalid distal support | -0.10 | Sum of per-finger invalid normal-load fractions |
 | Long-unloaded fingers | -0.10 | Mean per-finger unloaded-time cost during commanded motion |
+| Unsupported tip height | -0.25 | Largest excess tip height after prolonged unloading |
+| Joint motion | -0.12 | Mean squared joint speed, with stronger damping at a sustained stop |
 | Soft joint limits | -0.02 | Mean squared penetration into the outer 5% of each joint range |
 
-Stop costs apply only to an exact zero command. They wait 0.4 s, ramp over 0.3 s,
+The stop joint speed and stop target increment costs apply only to an exact zero command. They wait 0.4 s, ramp over 0.3 s,
 and are multiplied by `exp(-speed_xy²/0.03² - yaw_rate²/0.15²)` so that braking
 is not penalized as standing. They penalize motion rather than deviation from a
 fixed pose. The increment cost also catches persistent commands against a joint
@@ -108,12 +103,13 @@ distance. All collision geometry and the inherited contact penalties stay active
 
 Load qualification runs at 200 Hz: 0.15 N switches loading on, 0.10 N switches
 it off, and a continuous 60 ms load qualifies support. A brief tap does not reset
-the unloaded timer. During commanded motion, a finger unloaded for 1.5 s begins
-accumulating cost, reaching its cap after another 1 s. The cost is disabled at
+the unloaded timer. During commanded motion, a finger unloaded for 0.6 s begins
+accumulating cost, reaching its cap after another 0.6 s. The cost is disabled at
 stop; it does not require all five fingers to touch simultaneously or carry
 equal loads. Geometry, load and timing thresholds live in the sensor configuration
 and `env.gait`; each added reward can be disabled with its native weight setting.
-Two opt-in Flat costs have zero weight by default. `unsupported_tip_height`
+
+`unsupported_tip_height`
 measures each tip's world height above its own settled contact height in units
 of 20 mm. The same unloaded timer gates the cost, including at stop. The worst
 overdue finger contributes, giving a raised tip a progressively smaller cost
@@ -125,7 +121,8 @@ These settings require training and gait evaluation.
 
 ## Training and domain randomization
 
-Both tasks use native RSL-RL PPO: 4096 environments, 24 rollout steps per update,
+Baseline uses 4096 environments and Flat uses 2048. Both use native RSL-RL PPO
+with 24 rollout steps per update,
 5 epochs, 4 minibatches, clip 0.2, adaptive learning rate starting at 0.001,
 gamma 0.99, lambda 0.95 and entropy 0.005. A default run is **13,000 updates**:
 8000 before physical DR, then 5000 with physical DR. Both tasks' IMU noise and

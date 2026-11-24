@@ -26,16 +26,15 @@ start from scratch by default, with no implicit initial checkpoint.
 uv run --locked walk-train WujiHand2-Baseline \
   --gpu-ids '[0]' --env.scene.num-envs 4096 --agent.seed 42
 
-uv run --locked walk-train WujiHand2-Flat \
-  --gpu-ids '[0]' --env.scene.num-envs 4096 --agent.seed 42
+uv run --locked walk-train WujiHand2-Flat
 ```
 
 Each default run performs 13,000 updates: 8000 before physical DR and 5000 with
 the inherited physical DR. Both tasks' mild IMU noise/bias are active from update
 zero; gyro amplitudes increase after update 8000. See
 [Tasks and design](tasks.md) for the settings, rewards and assumptions.
-Train the rebuilt Flat from scratch; its reset behavior and critic have changed.
-No root-level launcher scripts are needed.
+From the activated project environment, run `walk-train WujiHand2-Flat`.
+Flat defaults to 2048 environments, seed 42 and a checkpoint every 250 updates.
 
 Outputs go under
 `logs/rsl_rl/wuji_hand2_velocity_<variant>/<timestamp>/`; `--log-root` changes the
@@ -53,23 +52,25 @@ CUDA_VISIBLE_DEVICES='' uv run --locked walk-train WujiHand2-Flat \
 
 For a controlled Flat gait-reward ablation, run both conditions from scratch
 with the same seed, environment count and iteration limit. Keep the contact
-sensors, critic inputs and metrics enabled; only the five additional reward
+sensors, critic inputs and metrics enabled; only the seven additional reward
 weights differ:
 
 ```bash
 uv run --locked walk-train WujiHand2-Flat \
   --gpu-ids '[0]' --env.scene.num-envs 2048 --agent.seed 42 \
-  --agent.max-iterations 3000 --agent.save-interval 250 \
+  --agent.max-iterations 5000 --agent.save-interval 250 \
   --agent.run-name sigma_projected_full_s42 --log-root logs/flat_pipeline
 
 uv run --locked walk-train WujiHand2-Flat \
   --gpu-ids '[0]' --env.scene.num-envs 2048 --agent.seed 42 \
-  --agent.max-iterations 3000 --agent.save-interval 250 \
+  --agent.max-iterations 5000 --agent.save-interval 250 \
   --agent.run-name sigma_projected_no_gait_s42 --log-root logs/flat_pipeline \
   --env.rewards.stop-joint-speed.weight 0 \
   --env.rewards.stop-target-increment.weight 0 \
   --env.rewards.invalid-support.weight 0 \
   --env.rewards.unloaded-fingers.weight 0 \
+  --env.rewards.unsupported-tip-height.weight 0 \
+  --env.rewards.joint-motion.weight 0 \
   --env.rewards.soft-joint-limits.weight 0
 ```
 
@@ -84,24 +85,17 @@ sampling; the 20 actions, actor inputs and incremental drive stay the same.
 Playback and evaluation select the matching mean transform from the checkpoint,
 so no additional playback flag is needed. The default actor is unchanged.
 
-An optional Flat command bootstrap can start a fresh run with Baseline sampling
-for 1500 updates, then blend to the complete bidirectional mixture over another
-1500 updates. To test that schedule, add
-`--env.commands.twist.bootstrap-steps 36000` and
-`--env.commands.twist.bootstrap-ramp-steps 36000` to a fresh Flat launch. Use a
-5000-update trial to evaluate behavior after the transition. To introduce both
-velocity signs before pure directions and stops, insert
-`--env.commands.twist.mixed-ramp-steps N`. This adds N policy steps between the
-initial Baseline sampling and the ramp into the complete Flat mixture. All three
-defaults are zero, retaining the immediate Flat command mixture. These options
-change command sampling without loading an earlier policy.
+The default Flat command curriculum reaches the full mixture at update 4000.
+To sample the final distribution from the first update in an ablation, set
+`--env.commands.twist.bootstrap-steps 0 --env.commands.twist.mixed-ramp-steps 0
+--env.commands.twist.bootstrap-ramp-steps 0`.
 
 For a full resume, use mjlab's run selection or an explicit checkpoint:
 
 ```bash
 uv run --locked walk-train WujiHand2-Flat \
   --agent.resume True --agent.load-run '<previous-run-directory>' \
-  --agent.load-checkpoint 'model_100.pt' --agent.max-iterations 500
+  --agent.load-checkpoint 'model_250.pt' --agent.max-iterations 500
 
 uv run --locked walk-train WujiHand2-Flat \
   --agent.initial-checkpoint path/to/flat/model.pt --agent.max-iterations 500

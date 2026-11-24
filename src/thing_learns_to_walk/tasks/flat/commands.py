@@ -95,11 +95,11 @@ class FlatVelocityCommand(HandVelocityCommand):
 @dataclass(kw_only=True)
 class FlatVelocityCommandCfg(HandVelocityCommandCfg):
     stand_fraction: float = 0.15
-    bootstrap_steps: int = 0
+    bootstrap_steps: int = 36_000
     """Sample the Baseline distribution until this policy-step counter."""
-    mixed_ramp_steps: int = 0
+    mixed_ramp_steps: int = 36_000
     """Optionally blend into mixed bidirectional commands before introducing pure modes and stops."""
-    bootstrap_ramp_steps: int = 0
+    bootstrap_ramp_steps: int = 24_000
     """Blend into the full Flat mixture after the bootstrap and optional mixed-command ramp."""
 
     def validate(self):

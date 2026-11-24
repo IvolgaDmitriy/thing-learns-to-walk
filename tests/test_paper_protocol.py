@@ -59,10 +59,15 @@ def test_flat_inherits_the_paper_stance_and_lift_with_its_own_extensions():
     assert "hold_steps" not in flat.rewards["lift"].params
     assert flat.rewards["lift"].weight == 6.25
     assert "stand_motion" not in flat.rewards and "normalized_effort" not in flat.rewards
+    agent = load_rl_cfg("WujiHand2-Flat")
+    assert flat.scene.num_envs == 2048 and (agent.seed, agent.save_interval) == (42, 250)
+    assert flat.rewards["unsupported_tip_height"].weight == -0.25
+    assert flat.rewards["joint_motion"].weight == -0.12
+    assert (flat.gait.unloaded_timeout_s, flat.gait.unloaded_ramp_s) == (0.6, 0.6)
     for name in baseline.rewards:
         assert flat.rewards[name].func is baseline.rewards[name].func
         assert flat.rewards[name].params == baseline.rewards[name].params
-        multiplier = 2 if name in ("track_xy", "track_yaw") else 1
+        multiplier = 2 if name in ("track_xy", "track_yaw", "footprint", "joint_acceleration") else 1
         assert flat.rewards[name].weight == multiplier * baseline.rewards[name].weight
     assert flat.imu == baseline.imu and flat.randomization == baseline.randomization
     assert load_rl_cfg("WujiHand2-Flat").critic.hidden_dims == (1024, 1024, 512, 256)
@@ -91,7 +96,7 @@ def test_paper_commands_use_independent_ranges_without_clipping_the_diagonal():
 
 def test_flat_commands_include_backward_with_the_baseline_speed_ranges():
     cfg = load_env_cfg("WujiHand2-Flat").commands["twist"]
-    env = SimpleNamespace(num_envs=4096, device="cpu", step_dt=0.02, common_step_counter=20_000)
+    env = SimpleNamespace(num_envs=4096, device="cpu", step_dt=0.02, common_step_counter=96_000)
     term = cfg.build(env)
     term._resample_command(torch.arange(env.num_envs))
     assert (term.command > 0).any(0).all() and (term.command < 0).any(0).all()

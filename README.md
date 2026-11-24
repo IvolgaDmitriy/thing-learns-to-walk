@@ -9,7 +9,8 @@ Reinforcement learning for **WujiHand 2** locomotion with
 | ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) |
 
 Baseline follows the paper’s crawling protocol. Flat adds backward commands,
-pad-contact rewards and penalties for joint motion at rest.
+pad-contact rewards and penalties for joint motion at rest. GetUp trains the hand
+to right itself on the table and recover the Baseline stance.
 
 ## Install and run
 

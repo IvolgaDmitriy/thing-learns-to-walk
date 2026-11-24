@@ -48,8 +48,12 @@ def main():
     torch.manual_seed(args.seed)
     right_cfg = TASKS[args.task](num_envs=args.num_envs, play=True)
     right_cfg.seed = args.seed
-    right_cfg.commands["twist"].heading_hold = args.heading_hold
-    right_cfg.commands["twist"].debug_vis = args.viewer != "none"
+    twist = right_cfg.commands.get("twist")
+    if twist is not None:
+        twist.heading_hold = args.heading_hold
+        twist.debug_vis = args.viewer != "none"
+    elif any(args.command) or args.heading_hold or args.joystick_port is not None:
+        parser.error(f"{args.task} uses autonomous recovery without velocity commands")
     agent = load_rl_cfg(args.task)
     if args.agent == "trained":
         configure_checkpoint_actor(right_cfg, agent, args.checkpoint)
@@ -59,9 +63,10 @@ def main():
     server = None
     command = None
     try:
-        command = env.command_manager.get_term("twist")
-        command.joystick_port = args.joystick_port
-        command.set_command(*args.command)
+        if twist is not None:
+            command = env.command_manager.get_term("twist")
+            command.joystick_port = args.joystick_port
+            command.set_command(*args.command)
         if args.video:
             env = VideoRecorder(
                 env,

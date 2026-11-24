@@ -1,8 +1,8 @@
 # Policy interface
 
-Both tasks use a right-hand actor at 50 Hz. It reads 392 values and outputs 20
-joint commands. The checkpoint contains the actor and its learned observation
-normalizer.
+All tasks use the same 392-value actor input and 20 joint commands at 50 Hz.
+GetUp supplies a zero velocity command for every history sample. The checkpoint
+contains the actor and its learned observation normalizer.
 
 ## Actor inputs
 
@@ -31,7 +31,8 @@ in radians:
 target = clip(target + 0.06 * tanh(clip(action, -1, 1)), joint_limits)
 ```
 
-A zero action holds the previous target. The simulator applies a 20 ms transport
+A zero action holds the previous target. GetUp initializes targets at the
+sampled joint angles. The simulator applies a 20 ms transport
 delay and a 3 Hz target filter at 5 ms physics steps. Flat preloads the filter
 and delay history with nominal targets at reset.
 

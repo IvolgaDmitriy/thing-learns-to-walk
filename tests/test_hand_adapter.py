@@ -104,7 +104,7 @@ def test_reflected_model_produces_identical_canonical_actor_input_and_joint_moti
     for term in left.rewards.values():
         if "offset" in term.params:
             assert term.params["offset"] == reference["frame_offset"]
-    if "offset" in left.terminations["fallen"].params:
+    if "fallen" in left.terminations and "offset" in left.terminations["fallen"].params:
         assert left.terminations["fallen"].params["offset"] == reference["frame_offset"]
 
 

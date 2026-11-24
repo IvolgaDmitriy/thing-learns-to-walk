@@ -36,7 +36,7 @@ def test_baseline_publishes_all_paper_weights_without_flat_penalties():
     assert "hold_steps" not in cfg.rewards["lift"].params
 
 
-@pytest.mark.parametrize("task", ["WujiHand2-Baseline", "WujiHand2-Flat"])
+@pytest.mark.parametrize("task", ["WujiHand2-Baseline", "WujiHand2-Flat", "WujiHand2-GetUp"])
 def test_training_is_one_fresh_8000_plus_5000_run(task):
     cfg, agent = load_env_cfg(task), load_rl_cfg(task)
     assert agent.initial_checkpoint is None and not agent.resume

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Evaluate all joystick directions concurrently, counting only each world's first episode."""
+"""Evaluate commanded locomotion or recovery from random tabletop poses."""
 
 import argparse
 import json
@@ -46,16 +46,25 @@ def command_gain(command, motion, counts, dt):
     return sampled_rows(projected / (counts.clamp_min(1) * dt), counts)
 
 
+def write_evaluation_config(args):
+    (args.output / "evaluation-config.json").write_text(
+        json.dumps(
+            {**vars(args), "output": str(args.output), "checkpoint_sha256": file_sha256(Path(args.checkpoint))},
+            indent=2,
+        )
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("task", choices=TASKS)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--num-envs-per-command", type=int, default=16)
+    parser.add_argument("--num-envs-per-command", "--num-trials", type=int, default=16)
     parser.add_argument("--seconds", type=float, default=30)
-    parser.add_argument("--speed", type=float, default=0.10)
-    parser.add_argument("--yaw-rate", type=float, default=0.2)
+    parser.add_argument("--speed", type=float)
+    parser.add_argument("--yaw-rate", type=float)
     parser.add_argument("--seed", type=int, default=43)
     parser.add_argument("--heading-hold", action="store_true")
     parser.add_argument(
@@ -80,20 +89,28 @@ def main():
     cfg = load_env_cfg(args.task, play=args.randomization_level == 0)
     agent = load_rl_cfg(args.task)
     configure_checkpoint_actor(cfg, agent, args.checkpoint)
-    twist_cfg = cfg.commands["twist"]
-    command_values = tuple(
-        (x * args.speed / 0.02, y * args.speed / 0.02, yaw * args.yaw_rate / 0.2)
-        for x, y, yaw in COMMANDS
-        if not (twist_cfg.forward_only and x < 0)
-    )
-    cfg.scene.num_envs = len(command_values) * n
-    if not (0 < args.speed <= min(twist_cfg.max_linear_speed, *twist_cfg.limits[:2])):
-        parser.error("--speed must be positive and within the task's linear command range")
-    if not (0 < args.yaw_rate <= cfg.commands["twist"].limits[2]):
-        parser.error("--yaw-rate must be positive and within the task's yaw command range")
+    cfg.scene.num_envs = n
     cfg.seed = args.seed
-    cfg.commands["twist"].heading_hold = args.heading_hold
-    cfg.commands["twist"].debug_vis = False
+    twist_cfg = cfg.commands.get("twist")
+    if twist_cfg is None:
+        if args.heading_hold or args.gait_trace or args.speed is not None or args.yaw_rate is not None:
+            parser.error("Velocity and gait options apply only to walking tasks")
+        cfg.events["reset"].params["near_stance_fraction"] = 0.0
+    else:
+        args.speed = 0.10 if args.speed is None else args.speed
+        args.yaw_rate = 0.2 if args.yaw_rate is None else args.yaw_rate
+        command_values = tuple(
+            (x * args.speed / 0.02, y * args.speed / 0.02, yaw * args.yaw_rate / 0.2)
+            for x, y, yaw in COMMANDS
+            if not (twist_cfg.forward_only and x < 0)
+        )
+        cfg.scene.num_envs = len(command_values) * n
+        if not (0 < args.speed <= min(twist_cfg.max_linear_speed, *twist_cfg.limits[:2])):
+            parser.error("--speed must be positive and within the task's linear command range")
+        if not (0 < args.yaw_rate <= twist_cfg.limits[2]):
+            parser.error("--yaw-rate must be positive and within the task's yaw command range")
+        twist_cfg.heading_hold = args.heading_hold
+        twist_cfg.debug_vis = False
     cfg.terminations.pop("time_out", None)
     cfg.randomization.mode = "fixed" if args.randomization_level else "off"
     cfg.randomization.final_level = args.randomization_level
@@ -105,6 +122,15 @@ def main():
         runner = HandOnPolicyRunner(wrapper, asdict(agent), device=env.device)
         runner.load(args.checkpoint, load_cfg={"actor": True})
         policy = runner.get_inference_policy(device=env.device)
+        args.output.mkdir(parents=True, exist_ok=True)
+        if twist_cfg is None:
+            from thing_learns_to_walk.tasks.get_up.evaluation import evaluate_recovery
+
+            results = evaluate_recovery(env, wrapper, policy, args.seconds)
+            (args.output / "evaluation.json").write_text(json.dumps(results, indent=2))
+            write_evaluation_config(args)
+            print(json.dumps(results))
+            return
         commands = torch.tensor(command_values, device=env.device).repeat_interleave(n, dim=0)
         term = env.command_manager.get_term("twist")
         for i, command in enumerate(command_values):
@@ -417,7 +443,6 @@ def main():
                 )
             results.append(result)
             print(json.dumps(result), flush=True)
-        args.output.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             args.output / "trajectories.npz",
             poses=torch.stack(paths).cpu().numpy(),
@@ -426,12 +451,7 @@ def main():
         )
         (args.output / "evaluation.json").write_text(json.dumps(results, indent=2))
         (args.output / "randomization-samples.json").write_text(json.dumps(initial_randomization, indent=2))
-        (args.output / "evaluation-config.json").write_text(
-            json.dumps(
-                {**vars(args), "output": str(args.output), "checkpoint_sha256": file_sha256(Path(args.checkpoint))},
-                indent=2,
-            )
-        )
+        write_evaluation_config(args)
     finally:
         env.close()
 

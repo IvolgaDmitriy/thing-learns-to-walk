@@ -12,7 +12,7 @@ walk-list
 walk-train WujiHand2-Flat
 ```
 
-Choose `WujiHand2-Baseline` for the paper task. Both tasks default to seed 42.
+Choose `WujiHand2-Baseline` for the paper task. All tasks default to seed 42.
 Use `--agent.seed` to repeat a run with a different initialization and command
 sequence. Use `--env.scene.num-envs` to adjust the batch size for available memory.
 
@@ -62,3 +62,19 @@ comparisons, keep commands, seed, duration and heading hold consistent.
   with at least 60 ms airborne, 3 mm of lift, 5 mm of horizontal travel and load
   before and after. Finger order runs from thumb to little finger. Use the
   joint-velocity traces at zero command to inspect tremor.
+
+## Recover the standing pose
+
+```bash
+walk-train WujiHand2-GetUp
+walk-play WujiHand2-GetUp --checkpoint path/to/model.pt
+walk-evaluate WujiHand2-GetUp --checkpoint path/to/model.pt \
+  --num-trials 64 --seconds 20 --seed 43 --output logs/evaluation/get_up
+```
+
+Playback starts from a new pose on each reset. In `evaluation.json`,
+`first_held_stand_s` records when each trial first completed the required hold.
+A null value means the trial never reached it. Compare `success_fraction` with
+`standing_at_end_fraction` to see how often the hand retained its stance.
+`inter_finger_contact_fraction_by_env` gives the fraction of physics substeps in
+which any two fingers touched in each trial.

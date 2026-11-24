@@ -13,10 +13,11 @@ from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
 
 
-def test_only_the_two_target_tasks_are_registered():
+def test_supported_tasks_are_registered():
     assert {task for task in list_tasks() if task.startswith("WujiHand2")} == {
         "WujiHand2-Baseline",
         "WujiHand2-Flat",
+        "WujiHand2-GetUp",
     }
 
 
@@ -35,18 +36,14 @@ def test_training_and_play_share_policy_interface(task):
     train = load_env_cfg(task)
     play = load_env_cfg(task, play=True)
     validate_interface(policy_interface(train), policy_interface(play))
-    assert list(train.observations["actor"].terms) == [
-        "joint_pos",
-        "gravity",
-        "angular_velocity",
-        "last_action",
-        "command",
-    ]
+    expected = ["joint_pos", "gravity", "angular_velocity", "last_action", "command"]
+    if task != "WujiHand2-GetUp":
+        assert train.commands["twist"].max_linear_speed >= 0.16
+    assert list(train.observations["actor"].terms) == expected
     assert train.observations["actor"].history_length == 8
     assert "state" in train.observations["critic"].terms
     assert train.sim.mujoco.timestep * train.decimation == 0.02
     assert "time_out" not in play.terminations
-    assert train.commands["twist"].max_linear_speed >= 0.16
 
 
 @pytest.mark.parametrize("task", TASKS)

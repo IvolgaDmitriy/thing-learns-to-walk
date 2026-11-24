@@ -4,7 +4,7 @@ Reinforcement learning for **WujiHand 2** locomotion with
 [mjlab](https://github.com/mujocolab/mjlab), inspired by
 [Fingers as Legs](https://arxiv.org/abs/2609.17172).
 
-| Baseline · update 12,999 | Flat · update 4,000 |
+| Baseline | Flat |
 | --- | --- |
 | ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) |
 

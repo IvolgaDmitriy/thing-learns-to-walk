@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass
 
 import torch
+from mjlab.managers import MetricsTermCfg, RewardTermCfg
 
 from thing_learns_to_walk.tasks.baseline import mdp
 
@@ -113,3 +114,18 @@ def gait_metric(env, quantity):
     if quantity == "soft_limit_cost":
         return soft_joint_limits(env)
     raise ValueError(f"Unknown gait metric: {quantity}")
+
+
+def gait_rewards():
+    return {
+        "stop_joint_speed": RewardTermCfg(func=stop_joint_speed, weight=-0.10),
+        "stop_target_increment": RewardTermCfg(func=stop_target_increment, weight=-0.05),
+        "invalid_support": RewardTermCfg(func=invalid_support, weight=-0.10),
+        "unloaded_fingers": RewardTermCfg(func=unloaded_fingers, weight=-0.10),
+        "soft_joint_limits": RewardTermCfg(func=soft_joint_limits, weight=-0.02),
+    }
+
+
+def gait_metrics():
+    quantities = ("pad_load_fraction", "invalid_support", "max_unloaded_s", "stop_joint_speed", "soft_limit_cost")
+    return {name: MetricsTermCfg(func=gait_metric, params={"quantity": name}) for name in quantities}

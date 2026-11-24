@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 import torch
-from mjlab.sensor import ContactSensor, ContactSensorCfg
+from mjlab.sensor import ContactMatch, ContactSensor, ContactSensorCfg
 from mjlab.utils.lab_api.math import quat_apply_inverse
 
 
@@ -133,3 +133,14 @@ class PadContactSensorCfg(ContactSensorCfg):
         if not 0 < self.force_off_n < self.force_on_n or self.minimum_contact_s <= 0:
             raise ValueError("Pad support needs positive contact duration and ordered force thresholds")
         return PadContactSensor(self)
+
+
+def pad_contact_cfg():
+    return PadContactSensorCfg(
+        name="pad_contact",
+        primary=ContactMatch(mode="subtree", entity="robot", pattern="right_finger[1-5]_link4"),
+        secondary=ContactMatch(mode="geom", pattern="table"),
+        fields=("found", "force", "pos", "normal"),
+        reduce="maxforce",
+        num_slots=4,
+    )

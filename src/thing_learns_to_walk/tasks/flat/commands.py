@@ -36,52 +36,49 @@ class FlatVelocityCommand(HandVelocityCommand):
         if self.cfg.fixed_command is not None:
             return super()._resample_command(env_ids)
         ids = env_ids[~self._held[env_ids]]
-        before, after = self._sample_paper, self._sample_bidirectional
-        fraction = self.full_mixture_fraction
-        if self.cfg.mixed_ramp_steps:
-            if self._env.common_step_counter < self.cfg.bootstrap_steps + self.cfg.mixed_ramp_steps:
-                after = self._sample_mixed
-                fraction = self.bidirectional_fraction
-            else:
-                before = self._sample_mixed
-        if fraction >= 1:
-            self._command[ids] = after(len(ids))
-        elif fraction <= 0:
-            self._command[ids] = before(len(ids))
+        # The optional intermediate ramp ends before the full-mixture ramp starts.
+        if self.cfg.mixed_ramp_steps and self.bidirectional_fraction < 1:
+            before, after, fraction = self._sample_paper, self._sample_mixed, self.bidirectional_fraction
         else:
+            before = self._sample_mixed if self.cfg.mixed_ramp_steps else self._sample_paper
+            after, fraction = self._sample_bidirectional, self.full_mixture_fraction
+
+        if 0 < fraction < 1:
             take_after = torch.rand(len(ids), device=self.device) < fraction
             after_ids, before_ids = ids[take_after], ids[~take_after]
             self._command[after_ids] = after(len(after_ids))
             self._command[before_ids] = before(len(before_ids))
+        else:
+            sample = after if fraction == 1 else before
+            self._command[ids] = sample(len(ids))
         self._update_command(env_ids)
 
-    def _sample_paper(self, count):
-        # The bootstrap uses Baseline's independent component distribution.
-        values = torch.rand(count, 3, device=self.device)
-        values[:, 0] *= self.cfg.limits[0]
-        values[:, 1:] = (2 * values[:, 1:] - 1) * values.new_tensor(self.cfg.limits[1:])
+    def _sample_components(self, count, *, forward_only=False):
+        uniform = torch.rand(count, 3, device=self.device)
+        values = 2 * uniform - 1
+        if forward_only:
+            values[:, 0] = uniform[:, 0]
+        values *= values.new_tensor(self.cfg.limits)
         if self._env.common_step_counter < 18_000:
             values[:, 2] = 0
-        return self._limit_speed(values)
+        return values
+
+    def _sample_paper(self, count):
+        return self._limit_speed(self._sample_components(count, forward_only=True))
+
+    def _sample_mixed(self, count):
+        return self._limit_speed(self._sample_components(count))
 
     def _sample_bidirectional(self, count):
-        values = (2 * torch.rand(count, 3, device=self.device) - 1) * torch.tensor(self.cfg.limits, device=self.device)
+        values = self._sample_components(count)
         modes = torch.randint(4, (count,), device=self.device)
         if self._env.common_step_counter < 18_000:
             modes[modes == 3] = 0
-            values[:, 2] = 0
         values[modes == 1, 1:] = 0
         values[modes == 2, 0] = 0
         values[modes == 2, 2] = 0
         values[modes == 3, :2] = 0
-        self._limit_speed(values)
         values[torch.rand(count, device=self.device) < self.cfg.stand_fraction] = 0
-        return values
-
-    def _sample_mixed(self, count):
-        values = (2 * torch.rand(count, 3, device=self.device) - 1) * torch.tensor(self.cfg.limits, device=self.device)
-        if self._env.common_step_counter < 18_000:
-            values[:, 2] = 0
         return self._limit_speed(values)
 
     def _limit_speed(self, values):

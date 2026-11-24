@@ -176,6 +176,15 @@ uv run --locked walk-evaluate WujiHand2-Flat \
   --randomization-level 1 --output logs/evaluation/flat_dr
 ```
 
+In `evaluation.json`, `command_gain_by_env` gives signed displacement along the
+command divided by the displacement requested over the measured time. A value
+of 1 means matching average speed, 0 means no net progress, and a negative value
+means reversed motion. Stops and empty measurement windows yield null.
+`actor_clipped_fraction_by_env` measures the fraction of deterministic actor
+outputs outside the action bounds, averaged over the same post-settling window.
+With `--gait-trace`, `policy_target_at_limit_fraction` gives the fraction of
+samples each accumulated joint target spends within 1 µrad of either limit.
+
 Evaluation runs stop, translation and both turns concurrently; Baseline omits
 backward. Only each world's first episode contributes and the first second is
 excluded from summary measurements. A nominal evaluation is the default. A
@@ -227,3 +236,21 @@ conventional title; `fix`, `perf` and `refactor` select patch releases, `feat`
 selects minor, and `!` selects major. Other conventional types leave the version
 unchanged. After merge the version workflow updates `pyproject.toml` and `uv.lock`
 when needed. Tags and GitHub releases are created manually.
+
+For translation trials of at least 11 seconds, `--gait-trace` also reports
+`sustained_translation_by_env`. It measures palm displacement and new
+touchdown locations in world XY, projected along the commanded bearing at the
+start of each window. A gentle change of heading between windows is allowed.
+Five-second windows end at the requested episode end, excluding at least the
+first second. The screen requires survival, at least 30% of requested palm
+advance in every window, and first-to-last touchdown advance of at least 20%
+of the requested distance for two or more fingers in each window. Inspect the
+window values, lateral drift and video when judging gait quality. This is an
+engineering screen for sustained travel, including failure by postural leaning.
+
+For straight commands, inspect maximum cross-track distance from the original
+line and maximum absolute unwrapped heading change, including startup.
+With gait traces, median stance spans are the fore-aft and lateral extent of
+the five tip sites in V. Per-finger planar offsets are measured relative to
+the settled footprint. Compare these with qualified contact duty and unloaded
+duration for each finger in anatomical order (thumb through little finger).

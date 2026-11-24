@@ -4,7 +4,7 @@ Reinforcement learning for **WujiHand 2** locomotion with
 [mjlab](https://github.com/mujocolab/mjlab), inspired by
 [Fingers as Legs](https://arxiv.org/abs/2609.17172).
 The published crawling protocol forms Baseline; Flat extends it with bidirectional
-commands, a larger privileged critic and additional domain randomization.
+commands, a larger privileged critic and experiments in finger support and quiet stopping.
 Both support training, interactive playback and evaluation.
 
 ## Install and run

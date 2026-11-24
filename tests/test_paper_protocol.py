@@ -8,7 +8,6 @@ import torch
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
 from mjlab.utils.lab_api.math import quat_conjugate, quat_from_euler_xyz, quat_mul
 
-from thing_learns_to_walk.common.observations import joint_pos_with_bias
 from thing_learns_to_walk.common.schedule import randomization_state
 from thing_learns_to_walk.tasks.baseline.locomotion import fallen, lift_anneal_scale
 
@@ -54,15 +53,18 @@ def test_training_is_one_fresh_8000_plus_5000_run(task):
 def test_flat_inherits_the_paper_stance_and_lift_with_its_own_extensions():
     baseline, flat = load_env_cfg("WujiHand2-Baseline"), load_env_cfg("WujiHand2-Flat")
     assert flat.stance_frame_offset == baseline.stance_frame_offset
-    for name in ("track_xy", "track_yaw"):
-        assert flat.rewards[name].weight == baseline.rewards[name].weight
     assert flat.rewards["track_xy"].params["linear_width"] == 0.1
     assert flat.rewards["track_yaw"].params["angular_width"] == 0.225
-    assert flat.rewards["track_xy"].params["kernel"] == "pseudo_huber"
+    assert flat.rewards["track_xy"].params.get("kernel", "gaussian") == "gaussian"
     assert "hold_steps" not in flat.rewards["lift"].params
     assert flat.rewards["lift"].weight == 6.25
-    assert flat.rewards["stand_motion"].weight == -0.3
-    assert flat.rewards["normalized_effort"].weight == -0.02
+    assert "stand_motion" not in flat.rewards and "normalized_effort" not in flat.rewards
+    for name in baseline.rewards:
+        assert flat.rewards[name].func is baseline.rewards[name].func
+        assert flat.rewards[name].params == baseline.rewards[name].params
+        multiplier = 2 if name in ("track_xy", "track_yaw") else 1
+        assert flat.rewards[name].weight == multiplier * baseline.rewards[name].weight
+    assert flat.imu == baseline.imu and flat.randomization == baseline.randomization
     assert load_rl_cfg("WujiHand2-Flat").critic.hidden_dims == (1024, 1024, 512, 256)
     flat.rewards["footprint"].params["reference"][0][0] += 1
     assert flat.rewards["footprint"].params["reference"] != baseline.rewards["footprint"].params["reference"]
@@ -87,35 +89,36 @@ def test_paper_commands_use_independent_ranges_without_clipping_the_diagonal():
     assert not term.command[:, 0].any()
 
 
-def test_flat_commands_include_backward_and_extend_the_planar_module():
+def test_flat_commands_include_backward_with_the_baseline_speed_ranges():
     cfg = load_env_cfg("WujiHand2-Flat").commands["twist"]
     env = SimpleNamespace(num_envs=4096, device="cpu", step_dt=0.02, common_step_counter=20_000)
     term = cfg.build(env)
     term._resample_command(torch.arange(env.num_envs))
     assert (term.command > 0).any(0).all() and (term.command < 0).any(0).all()
-    assert (term.command[:, :2].norm(dim=-1) > 0.2263).any()
-    assert term.command[:, :2].norm(dim=-1).max() <= 0.25 + 1e-6
+    assert term.command[:, :2].abs().max() <= 0.16
+    assert term.command[:, :2].norm(dim=-1).max() <= math.sqrt(2) * 0.16 + 1e-6
     term.set_command(0.25, -0.25, -0.45)
-    torch.testing.assert_close(term.command[:, :2].norm(dim=-1), torch.full((env.num_envs,), 0.25))
+    torch.testing.assert_close(term.command[:, :2], torch.tensor([0.16, -0.16]).expand(env.num_envs, 2))
 
 
-def test_sensor_corruption_starts_only_after_8000_updates(monkeypatch):
+def test_flat_inherits_baseline_imu_corruption_from_the_start(monkeypatch):
     from thing_learns_to_walk.common import observations
 
     cfg = load_env_cfg("WujiHand2-Flat")
     env = SimpleNamespace(cfg=cfg, num_envs=128, device="cpu", common_step_counter=0)
-    zeros = torch.zeros(env.num_envs, 20)
-    monkeypatch.setattr(observations.mdp, "joint_pos_rel", lambda _: zeros)
+    zeros = torch.zeros(env.num_envs, 3)
+    monkeypatch.setattr(observations.mdp, "base_ang_vel", lambda _: zeros)
     state = randomization_state(env)
     state.sample(torch.arange(env.num_envs))
-    assert not joint_pos_with_bias(env).any()
+    value = observations.angular_velocity_with_bias(env)
+    assert value.any() and value.abs().max() <= 0.004
     env.common_step_counter = 192_000
     state.sample(torch.arange(env.num_envs))
-    value = joint_pos_with_bias(env)
+    value = observations.angular_velocity_with_bias(env)
     assert value.abs().max() <= 0.01
-    assert value.any() and not value[state.levels == 0].any()
+    assert value.any() and (state.levels == 1).all()
     cfg.observations["actor"].enable_corruption = False
-    assert not joint_pos_with_bias(env).any()
+    assert not observations.angular_velocity_with_bias(env).any()
 
 
 def test_fall_limits_are_stance_relative_roll_35_and_pitch_30_degrees():

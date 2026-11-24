@@ -56,7 +56,7 @@ class HandPlaybackRunner(HandOnPolicyRunner):
         super().__init__(env, train_cfg, device=device)
         # The physical left model is checked above. Checkpoint weights must still
         # match the full right interface, including its assets, stance and timing.
-        self.interface = policy_interface(right_cfg)
+        self.interface = policy_interface(right_cfg, self.alg.get_policy())
 
     def learn(self, *args, **kwargs):
         raise RuntimeError("HandPlaybackRunner is inference-only; train on the right hand")

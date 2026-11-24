@@ -12,6 +12,7 @@ from thing_learns_to_walk.common.disturbances import PalmDisturbances, WrenchPul
 from thing_learns_to_walk.common.env_cfg import RandomizationCfg
 from thing_learns_to_walk.common.schedule import randomization_state
 from thing_learns_to_walk.policy import policy_interface, validate_interface
+from thing_learns_to_walk.tasks.baseline.env_cfg import baseline_env_cfg
 from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
 
 
@@ -107,9 +108,8 @@ def test_current_tasks_share_all_training_randomizations_and_keep_nominal_playba
         "reset",
         "palm_disturbances",
     }
-    if task == "WujiHand2-Baseline":
-        expected -= {"motor_delay", "palm_disturbances"}
-        expected.add("inertial_parameters")
+    expected -= {"motor_delay", "palm_disturbances"}
+    expected.add("inertial_parameters")
     assert set(train.events) == expected
     assert baseline.randomization_profile == "paper"
     validate_interface(policy_interface(play), policy_interface(train))
@@ -118,8 +118,8 @@ def test_current_tasks_share_all_training_randomizations_and_keep_nominal_playba
     assert type(motor) is type(nominal_motor)
     assert motor.cutoff_hz == nominal_motor.cutoff_hz == 3
     assert (nominal_motor.delay_min_lag, nominal_motor.delay_max_lag) == (4, 4)
-    assert (motor.delay_min_lag, motor.delay_max_lag) == ((2, 6) if task.endswith("Flat") else (4, 4))
-    assert motor.delay_hold_prob == (1 if task.endswith("Flat") else 0)
+    assert (motor.delay_min_lag, motor.delay_max_lag) == (4, 4)
+    assert motor.delay_hold_prob == 0
     assert train.randomization.mode == "curriculum" and play.randomization.mode == "off"
     # The public task registry must select the complete scratch-training pipeline.
     agent = load_rl_cfg(task)
@@ -132,7 +132,7 @@ def test_current_tasks_share_all_training_randomizations_and_keep_nominal_playba
 
 
 def test_bias_is_held_per_episode_and_resampled_without_random_walk_or_cross_world_reset():
-    cfg = load_env_cfg("WujiHand2-Flat")
+    cfg = baseline_env_cfg(randomization_profile="full")
     cfg.randomization.mode = "fixed"
     cfg.randomization.nominal_fraction = 0
     env = SimpleNamespace(cfg=cfg, num_envs=4, device="cpu", common_step_counter=0)
@@ -148,7 +148,7 @@ def test_bias_is_held_per_episode_and_resampled_without_random_walk_or_cross_wor
 
 
 def test_schedule_stage_origin_and_nominal_cohort():
-    cfg = load_env_cfg("WujiHand2-Flat")
+    cfg = baseline_env_cfg(randomization_profile="full")
     cfg.randomization = RandomizationCfg(initial_level=0.1, warmup_steps=24, ramp_steps=48, nominal_fraction=0.25)
     assert [cfg.randomization.level(t) for t in (0, 24, 48, 72, 100)] == pytest.approx([0.1, 0.1, 0.55, 1, 1])
     env = SimpleNamespace(cfg=cfg, num_envs=1000, device="cpu", common_step_counter=120_000)
@@ -186,7 +186,7 @@ def test_nominal_worlds_have_no_pulses_and_active_wrench_is_held_at_its_sampled_
 
 
 def test_delay_envelope_cannot_hide_changed_nominal_timing_or_motor_filter():
-    cfg = load_env_cfg("WujiHand2-Flat")
+    cfg = baseline_env_cfg(randomization_profile="full")
     expected = policy_interface(cfg)
     cfg.nominal_motor_delay_steps = 5
     with pytest.raises(ValueError, match="actuators"):
@@ -208,7 +208,7 @@ def test_palm_inertial_randomization_is_physical_and_never_accumulates_across_re
     env = SimpleNamespace(
         num_envs=2,
         device="cpu",
-        cfg=load_env_cfg("WujiHand2-Flat"),
+        cfg=baseline_env_cfg(randomization_profile="full"),
         common_step_counter=0,
         scene={
             "robot": SimpleNamespace(indexing=SimpleNamespace(body_ids=torch.arange(model.nbody, dtype=torch.int32)))
@@ -222,7 +222,7 @@ def test_palm_inertial_randomization_is_physical_and_never_accumulates_across_re
     env.cfg.randomization.mode = "fixed"
     env.cfg.randomization.nominal_fraction = 0
     randomization_state(env).sample(torch.arange(2))
-    event = load_env_cfg("WujiHand2-Flat").events["palm_inertia"]
+    event = baseline_env_cfg(randomization_profile="full").events["palm_inertia"]
     palm = model.body("right_palm_link").id
     event.params["asset_cfg"].body_ids = [palm]
     for _ in range(30):

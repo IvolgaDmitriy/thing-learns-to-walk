@@ -16,6 +16,7 @@ from thing_learns_to_walk.policy import file_sha256
 from thing_learns_to_walk.runner import HandOnPolicyRunner
 from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.tasks.baseline import mdp
+from thing_learns_to_walk.tasks.flat.actor import configure_checkpoint_actor
 
 COMMANDS = (
     (0.0, 0.0, 0.0),
@@ -65,6 +66,8 @@ def main():
     if not 0 <= args.randomization_level <= 1:
         parser.error("--randomization-level must be in [0, 1]")
     cfg = load_env_cfg(args.task, play=args.randomization_level == 0)
+    agent = load_rl_cfg(args.task)
+    configure_checkpoint_actor(cfg, agent, args.checkpoint)
     twist_cfg = cfg.commands["twist"]
     command_values = tuple(
         (x * args.speed / 0.02, y * args.speed / 0.02, yaw * args.yaw_rate / 0.2)
@@ -86,7 +89,6 @@ def main():
     env = ManagerBasedRlEnv(cfg, device=args.device)
     try:
         wrapper = RslRlVecEnvWrapper(env, clip_actions=1.0)
-        agent = load_rl_cfg(args.task)
         agent.upload_model = False
         runner = HandOnPolicyRunner(wrapper, asdict(agent), device=env.device)
         runner.load(args.checkpoint, load_cfg={"actor": True})
@@ -111,6 +113,9 @@ def main():
         count = torch.zeros(env.num_envs, device=env.device)
         steps = torch.zeros(env.num_envs, 5, device=env.device)
         cycle_sensor = env.scene["finger_contact"]
+        pad = env.scene["pad_contact"] if any(s.name == "pad_contact" for s in cfg.scene.sensors) else None
+        invalid_support_time = torch.zeros(env.num_envs, 5, device=env.device)
+        max_unloaded = torch.zeros_like(invalid_support_time)
         physics_steps = torch.zeros_like(steps) if hasattr(cycle_sensor, "cycles") else None
         delta2 = torch.zeros_like(count)
         palm = torch.zeros_like(count)
@@ -141,6 +146,7 @@ def main():
             )
         with torch.inference_mode():
             for step in range(round(args.seconds / env.step_dt)):
+                old_qualified = pad.qualified.clone() if pad is not None else None
                 old_cycles = cycle_sensor.cycles.count.clone() if physics_steps is not None else None
                 old_pos = env.scene["robot"].data.root_link_pos_w.clone()
                 old_yaw = mdp.walking_heading(env)
@@ -169,13 +175,19 @@ def main():
                     motion[active] += delta[active]
                     contact = env.scene["finger_contact"]
                     touchdown = contact.compute_first_contact(env.step_dt) & (contact.data.last_air_time >= 0.06)
+                    if pad is not None:
+                        touchdown = pad.qualified & ~old_qualified
+                        invalid_support_time[active] += (pad.invalid_force[active] >= pad.cfg.force_on_n).float()
+                        max_unloaded[active] = torch.maximum(max_unloaded[active], pad.unloaded_time[active])
                     steps[active] += touchdown[active].float()
                     if physics_steps is not None:
                         physics_steps[active] += (cycle_sensor.cycles.count - old_cycles)[active].clamp_min(0)
                     target = env.action_manager.get_term("joint_pos").target
                     delta2[active] += (target - old_target)[active].square().mean(dim=-1)
                     palm[active] += mdp.palm_contact(env)[active]
-                    contact_time[active] += (contact.data.found[active] > 0).float()
+                    contact_time[active] += (
+                        pad.qualified[active].float() if pad is not None else (contact.data.found[active] > 0).float()
+                    )
                     minimum_alignment[active] = torch.minimum(
                         minimum_alignment[active], mdp.palm_alignment(env)[active]
                     )
@@ -208,7 +220,8 @@ def main():
                         position[~active] = float("nan")
                         gait_positions.append(position)
                         gait_touchdowns.append(touchdown & active[:, None])
-                        gait_loaded.append((contact.data.force.norm(dim=-1) >= 0.15) & active[:, None])
+                        loaded = pad.qualified if pad is not None else contact.data.force.norm(dim=-1) >= 0.15
+                        gait_loaded.append(loaded & active[:, None])
                         gait_speed.append(robot.site_lin_vel_w[:, site_ids, :2].norm(dim=-1))
                         gait_times.append((step + 1) * env.step_dt)
                 if step % 250 == 0:
@@ -324,6 +337,17 @@ def main():
                 "palm_contact_fraction": (palm[ids].sum() / samples).item() if samples else None,
                 "motion_check_fraction": passed.float().mean().item(),
             }
+            if pad is not None:
+                result.update(
+                    contact_definition=(
+                        f"pad/tip region; normal load hysteresis {pad.cfg.force_on_n}/{pad.cfg.force_off_n} N; "
+                        f"continuous load >={1000 * pad.cfg.minimum_contact_s:g} ms"
+                    ),
+                    invalid_distal_support_fraction_by_env=sampled_rows(
+                        invalid_support_time[ids] / count[ids, None].clamp_min(1), count[ids]
+                    ),
+                    max_unloaded_s_per_finger_by_env=sampled_rows(max_unloaded[ids], count[ids]),
+                )
             results.append(result)
             print(json.dumps(result), flush=True)
         args.output.mkdir(parents=True, exist_ok=True)

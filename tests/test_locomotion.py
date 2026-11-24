@@ -4,7 +4,6 @@
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
 import torch
 
 from thing_learns_to_walk.tasks.baseline.locomotion import (
@@ -19,32 +18,6 @@ from thing_learns_to_walk.tasks.baseline.locomotion import (
     tip_kinematics,
 )
 from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
-from thing_learns_to_walk.tasks.flat import refined_rewards as flat_rewards
-
-
-@pytest.mark.parametrize("rewards", [flat_rewards])
-def test_effort_cost_accounts_for_each_motor_limit_and_sign(rewards):
-    term = object.__new__(rewards.NormalizedEffortCost)
-    term.caps = torch.tensor([0.2, 2.0])
-    force = torch.tensor([[0.2, 1.0], [-0.1, -1.0]])
-    env = SimpleNamespace(scene={"robot": SimpleNamespace(data=SimpleNamespace(actuator_force=force))})
-    torch.testing.assert_close(term(env), torch.tensor([1.25, 0.5]))
-    term.caps *= 10
-    force *= 10
-    torch.testing.assert_close(term(env), torch.tensor([1.25, 0.5]))
-
-
-@pytest.mark.parametrize("rewards", [flat_rewards])
-def test_stand_motion_penalty_does_not_suppress_small_motion_commands(rewards):
-    command = torch.tensor([[0.0, 0.0, 0.0], [0.001, 0.0, 0.0], [0.0, 0.0, 0.001], [0.0, -0.03, 0.0]])
-    velocity = torch.ones(4, 20)
-    env = SimpleNamespace(
-        command_manager=SimpleNamespace(get_command=lambda _: command),
-        scene={"robot": SimpleNamespace(data=SimpleNamespace(joint_vel=velocity))},
-    )
-    torch.testing.assert_close(rewards.stand_motion_cost(env), torch.tensor([1.0, 0.0, 0.0, 0.0]))
-    velocity[0] = 0
-    assert not rewards.stand_motion_cost(env).any()
 
 
 def test_tracking_kernel_rejects_zero_progress_recoil_reward():

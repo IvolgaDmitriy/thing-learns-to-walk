@@ -120,7 +120,7 @@ class InferenceEnv:
         self.common_step_counter = 0
 
     def get_observations(self):
-        dim = 265 if "domain_state" in self.cfg.observations["critic"].terms else 96
+        dim = 295 if "domain_state" in self.cfg.observations["critic"].terms else 96
         return TensorDict({"actor": torch.zeros(2, 392), "critic": torch.zeros(2, dim)}, batch_size=[2])
 
     def reset(self):
@@ -202,9 +202,9 @@ def test_training_runner_rejects_left_environment_and_closes_it():
     assert closed
 
 
-def test_baseline_actor_transfer_keeps_global_clock_and_starts_a_fresh_flat_critic(tmp_path):
-    base_cfg = TASKS["WujiHand2-Baseline"](num_envs=2)
-    base_agent = load_rl_cfg("WujiHand2-Baseline")
+def test_compatible_actor_transfer_keeps_global_clock_and_starts_a_fresh_critic(tmp_path):
+    base_cfg = TASKS["WujiHand2-Flat"](num_envs=2)
+    base_agent = load_rl_cfg("WujiHand2-Flat")
     base_agent.actor.hidden_dims = base_agent.critic.hidden_dims = (16, 8)
     source = HandOnPolicyRunner(InferenceEnv(base_cfg), asdict(base_agent))
     source.env.common_step_counter = 192_000

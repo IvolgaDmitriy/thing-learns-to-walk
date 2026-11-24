@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Baseline physical DR and the complete Flat robustness profile."""
+"""Shared physical DR and an optional broader experimental profile."""
 
 import math
 from dataclasses import fields

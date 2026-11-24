@@ -25,10 +25,10 @@ def _plain(value):
     return value
 
 
-def policy_interface(cfg) -> dict:
+def policy_interface(cfg, actor_model=None) -> dict:
     """Describe inputs, actions, frames, stance, model and actuator timing.
 
-    Baseline and Flat share an actor interface and allow explicit policy transfer.
+    Baseline and Flat share actor dimensions; reset/controller variants are checked.
     Command sampling ranges are training distributions, not actor tensor semantics.
     """
     robot = cfg.scene.entities["robot"]
@@ -58,7 +58,7 @@ def policy_interface(cfg) -> dict:
                 raise ValueError("Nominal motor delay must lie inside the configured delay envelope")
             actuator["delay_min_lag"] = actuator["delay_max_lag"] = nominal_delay
             actuator["delay_hold_prob"] = 0.0
-    return {
+    interface = {
         "schema_version": 2,
         "mjlab_version": version("mjlab"),
         "joint_order": list(robot.init_state.joint_pos),
@@ -79,6 +79,11 @@ def policy_interface(cfg) -> dict:
         "decimation": cfg.decimation,
         "assets_sha256": assets,
     }
+    activation = getattr(actor_model, "actor_mean_activation", "identity")
+    if activation != "identity":
+        # Nonparametric output transforms cannot be inferred from state shapes.
+        interface["actor_mean_activation"] = activation
+    return interface
 
 
 def validate_interface(expected: dict, actual: dict) -> None:

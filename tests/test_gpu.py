@@ -53,7 +53,7 @@ def test_native_policy_rolls_out_on_cuda(variant, hand, tmp_path):
         with torch.inference_mode():
             obs = wrapped.get_observations()
             assert obs["actor"].shape == (4, 392)
-            assert obs["critic"].shape == (4, 265 if variant == "flat" else 96)
+            assert obs["critic"].shape == (4, 295 if variant == "flat" else 96)
             for _ in range(100):
                 actions = policy(obs)
                 assert actions.shape == (4, 20) and torch.isfinite(actions).all()

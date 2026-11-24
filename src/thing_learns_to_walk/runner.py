@@ -34,11 +34,15 @@ class HandOnPolicyRunner(MjlabOnPolicyRunner):
         )
         super().__init__(env, train_cfg, log_dir, device)
         self.log_dir = log_dir
-        self.interface = policy_interface(env.unwrapped.cfg)
+        self.interface = policy_interface(env.unwrapped.cfg, self.alg.get_policy())
         from .common.privileged import PRIVILEGED_SCHEMA
 
         self.critic_interface = {
-            "privileged_schema": PRIVILEGED_SCHEMA
+            "privileged_schema": getattr(
+                env.unwrapped.cfg.observations["critic"].terms["domain_state"].func,
+                "privileged_schema",
+                PRIVILEGED_SCHEMA,
+            )
             if "domain_state" in env.unwrapped.cfg.observations["critic"].terms
             else 0,
             "observations": train_cfg["obs_groups"]["critic"],

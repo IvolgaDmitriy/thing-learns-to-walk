@@ -33,8 +33,8 @@ Joint order is `right_finger1_joint1` through `right_finger5_joint4`, finger-maj
 four joints per finger. Finger 1 is the thumb. Actor contacts, privileged linear
 velocity, and gait phase are not inputs. The critic additionally receives simulator
 state, contact and force information. Baseline has 96 critic inputs without history.
-Flat has 265 clean/privileged state inputs plus the exact 392-value actor history,
-for 657 critic inputs. Additional information is never passed to the actor.
+Flat has 295 clean/privileged state inputs plus the exact 392-value actor history,
+for 687 critic inputs. Additional information is never passed to the actor.
 
 Commands, velocity tracking and fingertip rewards use stance-calibrated V:
 `q_V = q_palm * q_offset`. The fixed offset removes the nominal palm tilt and
@@ -57,17 +57,28 @@ limits remain active. Target processing, reset behavior, observation normalizati
 nominal joint offsets and filtering are part of the trained behavior; replacing
 this with absolute position offsets changes the policy interface.
 
+Flat can optionally bound the Gaussian mean with `tanh` before sampling, while
+retaining the same action processing, input layout and configured scale range.
+The nonparametric transform is recorded as `actor_mean_activation: tanh` in the
+checkpoint interface. Native `as_jit()` inference retains the transform.
+`walk-play` and `walk-evaluate` select the matching Flat actor from this metadata;
+loading these weights as an identity-mean actor is rejected. Default Flat and
+Baseline actors retain the identity mean and omit this optional field.
+
 The policy period is 20 ms. Four 5 ms physics substeps update the filtered actuator
-model; its nominal target delay is four physics steps. Flat's training DR may
-sample two to six steps after the nominal stage; playback uses four. There is no
-observation delay. Training envelopes are recorded separately from nominal timing.
+model; its target delay is four physics steps in both tasks, including training.
+Flat seeds its target filter and transport history with the nominal reset targets;
+Baseline keeps its existing reset implementation. There is no observation delay.
+Training envelopes are recorded separately from nominal timing.
 
 ## Compatibility boundaries
 
-Baseline and Flat share an inference interface, including their nominal payload
-and stance. Actor-only transfer is allowed; full training resume also validates
-the critic architecture and privileged-observation schema. Command sampling
-ranges are training distributions retained in the resolved configuration, not
+Baseline and Flat share tensor dimensions, nominal payload and stance. Flat's
+explicit `preload_on_reset` actuator setting distinguishes its reset/controller
+contract, so Baseline and previous Flat checkpoints cannot be loaded into the
+rebuilt Flat. Actor-only transfer requires the same actor interface; full training
+resume also validates critic architecture and privileged-observation schema.
+Command sampling ranges are training distributions retained in the resolved configuration, not
 actor-interface restrictions. Frame definitions and units remain strict.
 Changes to joint order, observation terms, action scale, model assets, actuator
 parameters or timing are rejected even if network dimensions happen to match.

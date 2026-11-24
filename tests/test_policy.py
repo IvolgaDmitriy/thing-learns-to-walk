@@ -20,10 +20,12 @@ def test_only_the_two_target_tasks_are_registered():
     }
 
 
-def test_baseline_and_flat_share_an_actor_interface_despite_different_command_ranges():
+def test_flat_reset_preload_is_an_explicit_policy_compatibility_boundary():
     interfaces = {name: policy_interface(load_env_cfg(name)) for name in TASKS}
     flat = interfaces["WujiHand2-Flat"]
-    validate_interface(flat, interfaces["WujiHand2-Baseline"])
+    with pytest.raises(ValueError, match="actuators"):
+        validate_interface(flat, interfaces["WujiHand2-Baseline"])
+    assert flat["actuators"][0]["preload_on_reset"]
     assert flat["schema_version"] == 2
     assert "command_limits" not in flat and "max_linear_speed" not in flat
 

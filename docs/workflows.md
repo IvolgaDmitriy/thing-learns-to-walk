@@ -31,12 +31,11 @@ uv run --locked walk-train WujiHand2-Flat \
 ```
 
 Each default run performs 13,000 updates: 8000 before physical DR and 5000 with
-its DR profile. Baseline's mild IMU noise/bias are active from update zero;
-gyro amplitudes increase after update 8000. Flat's sensor corruption still starts
-with its physical DR. See [Tasks and design](tasks.md) for the profiles, rewards and assumptions.
-Flat can be trained from scratch to test its full pipeline, or explicitly adapted
-from a compatible new Baseline checkpoint. No root-level launcher scripts are
-needed.
+the inherited physical DR. Both tasks' mild IMU noise/bias are active from update
+zero; gyro amplitudes increase after update 8000. See
+[Tasks and design](tasks.md) for the settings, rewards and assumptions.
+Train the rebuilt Flat from scratch; its reset behavior and critic have changed.
+No root-level launcher scripts are needed.
 
 Outputs go under
 `logs/rsl_rl/wuji_hand2_velocity_<variant>/<timestamp>/`; `--log-root` changes the
@@ -51,6 +50,51 @@ CUDA_VISIBLE_DEVICES='' uv run --locked walk-train WujiHand2-Flat \
   --gpu-ids '[]' --env.scene.num-envs 8 --agent.max-iterations 2 \
   --agent.save-interval 1 --agent.run-name smoke --log-root logs/smoke
 ```
+
+For a controlled Flat gait-reward ablation, run both conditions from scratch
+with the same seed, environment count and iteration limit. Keep the contact
+sensors, critic inputs and metrics enabled; only the five additional reward
+weights differ:
+
+```bash
+uv run --locked walk-train WujiHand2-Flat \
+  --gpu-ids '[0]' --env.scene.num-envs 2048 --agent.seed 42 \
+  --agent.max-iterations 3000 --agent.save-interval 250 \
+  --agent.run-name sigma_projected_full_s42 --log-root logs/flat_pipeline
+
+uv run --locked walk-train WujiHand2-Flat \
+  --gpu-ids '[0]' --env.scene.num-envs 2048 --agent.seed 42 \
+  --agent.max-iterations 3000 --agent.save-interval 250 \
+  --agent.run-name sigma_projected_no_gait_s42 --log-root logs/flat_pipeline \
+  --env.rewards.stop-joint-speed.weight 0 \
+  --env.rewards.stop-target-increment.weight 0 \
+  --env.rewards.invalid-support.weight 0 \
+  --env.rewards.unloaded-fingers.weight 0 \
+  --env.rewards.soft-joint-limits.weight 0
+```
+
+Both conditions include Flat's Gaussian-scale projection. Compare policies
+through matched evaluations of every command direction; training reward and
+critic fit do not establish walking quality.
+
+To test a bounded Gaussian mean in Flat, add
+`--agent.actor.class-name thing_learns_to_walk.tasks.flat.actor:BoundedMeanActor`
+to a fresh training launch. This applies `tanh` to the mean before native Gaussian
+sampling; the 20 actions, actor inputs and incremental drive stay the same.
+Playback and evaluation select the matching mean transform from the checkpoint,
+so no additional playback flag is needed. The default actor is unchanged.
+
+An optional Flat command bootstrap can start a fresh run with Baseline sampling
+for 1500 updates, then blend to the complete bidirectional mixture over another
+1500 updates. To test that schedule, add
+`--env.commands.twist.bootstrap-steps 36000` and
+`--env.commands.twist.bootstrap-ramp-steps 36000` to a fresh Flat launch. Use a
+5000-update trial to evaluate behavior after the transition. To introduce both
+velocity signs before pure directions and stops, insert
+`--env.commands.twist.mixed-ramp-steps N`. This adds N policy steps between the
+initial Baseline sampling and the ramp into the complete Flat mixture. All three
+defaults are zero, retaining the immediate Flat command mixture. These options
+change command sampling without loading an earlier policy.
 
 For a full resume, use mjlab's run selection or an explicit checkpoint:
 
@@ -69,21 +113,13 @@ updates on resume; native checkpoint numbering is retained. Resume restores the
 actor, critic, optimizer, observation statistics, global step and DR clock. Keep
 each continuation in a new output directory.
 
-To adapt a new Baseline actor after its first 8000 updates to Flat:
-
-```bash
-uv run --locked walk-train WujiHand2-Flat \
-  --agent.initial-checkpoint path/to/baseline/model.pt \
-  --agent.initial-checkpoint-mode finetune --agent.max-iterations 5000
-```
-
-This is an explicit alternative to scratch training. It transfers the actor and
-its normalizer, creates Flat's larger critic and a fresh optimizer, and retains
-the global policy-step clock. An 8000-update source therefore starts Flat with DR
-active and the inherited lift schedule already annealed. Actor normalization
-continues learning unless `--agent.freeze-actor-normalizer True` is explicitly set;
-freezing a fresh scratch normalizer is rejected. Full resume across the two
-critic architectures is rejected.
+Actor-only transfer remains available for configurations with compatible actor
+interfaces, using `--agent.initial-checkpoint-mode finetune`. It creates a fresh
+critic and optimizer while retaining the policy-step clock and actor statistics.
+The rebuilt Flat's reset preload differs from Baseline and earlier Flat runs, so
+their checkpoints fail the interface check even for actor-only loading. Use the
+original code revision for those runs. Current Baseline checkpoint compatibility
+is preserved.
 
 The default logger is local TensorBoard. W&B uses mjlab's `--agent.logger wandb`
 and `--agent.wandb-project <project>` after configuring your account.
@@ -146,6 +182,12 @@ excluded from summary measurements. A nominal evaluation is the default. A
 positive fixed DR level uses the selected task's training profile immediately,
 with no nominal cohort. Timeouts are disabled for the requested evaluation length.
 
+For Flat, contact fractions, policy-rate touchdowns and loaded-site gait metrics
+use the qualified pad/tip support definition. The JSON also records invalid distal
+support fractions and maximum unloaded durations per finger. The separately
+reported inherited physics-rate touchdown counts retain their original whole-tip
+sensor definition. Compare these contact metrics only with matching definitions.
+
 Outputs include `evaluation.json`, `evaluation-config.json`,
 `randomization-samples.json`, `trajectories.npz` and optional gait/control traces.
 Velocity errors are measured in V; displacement uses world XY projected onto the
@@ -156,9 +198,11 @@ commands, durations and heading-hold settings for comparisons.
 ## Checkpoint compatibility
 
 The revised command frame and payload model use policy-interface schema 2.
-New Baseline and Flat actors are compatible with each other. Older checkpoints
-and their sidecars are not compatible with this interface; use the branch that
-created them. Do not relabel old weights as new-schema checkpoints. Existing
+Baseline retains its existing interface. The rebuilt Flat additionally records
+its reset-preload setting and uses privileged schema 2 with 687 critic inputs.
+It requires a new training run; previous Flat and Baseline weights are rejected
+by the reset/controller contract. Use the original code revision for earlier
+checkpoints. Do not relabel sidecars to bypass compatibility checks. Existing
 local logs and imported artifacts are retained outside version control.
 
 ## Development

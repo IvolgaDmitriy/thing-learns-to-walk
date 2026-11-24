@@ -4,9 +4,9 @@ Reinforcement learning for **WujiHand 2** locomotion with
 [mjlab](https://github.com/mujocolab/mjlab), inspired by
 [Fingers as Legs](https://arxiv.org/abs/2609.17172).
 
-| Baseline | Flat |
-| --- | --- |
-| ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) |
+| Baseline | Flat | GetUp |
+| --- | --- | --- |
+| ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) | ![GetUp hand righting itself and standing on its fingertips in simulation](docs/media/getup.gif) |
 
 Baseline follows the paper’s crawling protocol. Flat adds backward commands,
 pad-contact rewards and penalties for joint motion at rest. GetUp trains the hand

@@ -254,3 +254,11 @@ With gait traces, median stance spans are the fore-aft and lateral extent of
 the five tip sites in V. Per-finger planar offsets are measured relative to
 the settled footprint. Compare these with qualified contact duty and unloaded
 duration for each finger in anatomical order (thumb through little finger).
+
+With `--gait-trace`, `clear_swing_steps_per_finger_by_env` counts complete
+distal flights sampled at 50 Hz. A flight must include at least 60 ms without
+distal contact, a tip-site rise of at least 3 mm above both boundary heights,
+and at least 5 mm of horizontal travel between takeoff and landing. Loaded
+support must occur within 120 ms on both sides. Compare the count with
+`loaded_flights_per_finger_by_env`, which omits the lift and travel thresholds.
+These tip-site measurements supplement observation of the actual contact surface.

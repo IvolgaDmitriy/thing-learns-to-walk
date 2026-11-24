@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 
 import torch
-from mjlab.managers import MetricsTermCfg, RewardTermCfg
+from mjlab.managers import MetricsTermCfg, RewardTermCfg, SceneEntityCfg
 
 from thing_learns_to_walk.tasks.baseline import mdp
 
@@ -93,6 +93,29 @@ def unloaded_fingers(env):
     return cost * mdp.moving_command(env)
 
 
+def unsupported_tip_height(env, asset_cfg, clearance_m=0.02):
+    """Return the worst long-unloaded tip's excess height above its settled contact height."""
+    cfg = env.cfg.gait
+    age = env.scene["pad_contact"].unloaded_time
+    overdue = ((age - cfg.unloaded_timeout_s) / cfg.unloaded_ramp_s).clamp(0, 1)
+    robot = env.scene[asset_cfg.name].data
+    height = robot.site_pos_w[:, asset_cfg.site_ids, 2] - env.scene.env_origins[:, 2:3]
+    reference = env.cfg.events["reset"].params["reference"]
+    # V is level in the settled reference. Its relative z plus root height is world z.
+    nominal = height.new_tensor(reference["footprint"])[:, 2] + reference["root"][2]
+    excess = ((height - nominal) / clearance_m).clamp_min(0)
+    return (overdue * excess).amax(-1)
+
+
+def joint_motion(env, stopped_multiplier=6.0):
+    """Mild speed cost while stepping and stronger damping after an exact stop has settled."""
+    cfg = env.cfg.gait
+    elapsed = task_state(env).stop_elapsed
+    stop_ramp = ((elapsed - cfg.stop_grace_s) / cfg.stop_ramp_s).clamp(0, 1)
+    speed_squared = env.scene["robot"].data.joint_vel.square().mean(-1)
+    return speed_squared * (1 + (stopped_multiplier - 1) * stop_ramp)
+
+
 def soft_joint_limits(env):
     robot = env.scene["robot"].data
     lo, hi = robot.joint_pos_limits.unbind(-1)
@@ -122,6 +145,12 @@ def gait_rewards():
         "stop_target_increment": RewardTermCfg(func=stop_target_increment, weight=-0.05),
         "invalid_support": RewardTermCfg(func=invalid_support, weight=-0.10),
         "unloaded_fingers": RewardTermCfg(func=unloaded_fingers, weight=-0.10),
+        "unsupported_tip_height": RewardTermCfg(
+            func=unsupported_tip_height,
+            weight=0.0,
+            params={"asset_cfg": SceneEntityCfg("robot", site_names=("right_finger[1-5]_tip",))},
+        ),
+        "joint_motion": RewardTermCfg(func=joint_motion, weight=0.0),
         "soft_joint_limits": RewardTermCfg(func=soft_joint_limits, weight=-0.02),
     }
 

@@ -161,6 +161,7 @@ def main():
             speed_xy = commands[:, :2].norm(dim=-1)
             command_angle = torch.atan2(commands[:, 1], commands[:, 0])
             world_positions, command_bearings = [], []
+            tip_heights, distal_airborne = [], []
             control_trace = ControlTrace(env, duration_s=args.seconds, command_groups=len(command_values))
             site_ids, _ = env.scene["robot"].find_sites("right_finger[1-5]_tip")
             reference = cfg.events["reset"].params.get("reference", {})
@@ -253,6 +254,8 @@ def main():
                         xy = torch.cat((robot.root_link_pos_w[:, None, :2], robot.site_pos_w[:, site_ids, :2]), dim=1)
                         xy[~active] = float("nan")
                         world_positions.append(xy)
+                        tip_heights.append(robot.site_pos_w[:, site_ids, 2].clone())
+                        distal_airborne.append((contact.data.found == 0) & active[:, None])
                         command_bearings.append(mdp.walking_heading(env) + command_angle)
                         gait_positions.append(position)
                         gait_touchdowns.append(touchdown & active[:, None])
@@ -283,7 +286,7 @@ def main():
 
         gait_summary = {}
         if args.gait_trace:
-            from thing_learns_to_walk.diagnostics.gait_metrics import summarize_gait, sustained_translation
+            from thing_learns_to_walk.diagnostics.gait_metrics import summarize_gait, sustained_translation, swing_steps
 
             def trace_array(values, shape, dtype=np.float32):
                 return torch.stack(values).cpu().numpy() if values else np.empty(shape, dtype=dtype)
@@ -300,6 +303,12 @@ def main():
             bearings = trace_array(command_bearings, (0, env.num_envs))
             gait_arrays["palm_and_tip_world_xy_m"] = coordinates
             gait_arrays["command_world_bearing_rad"] = bearings
+            heights = trace_array(tip_heights, (0, env.num_envs, 5))
+            airborne = trace_array(distal_airborne, (0, env.num_envs, 5), bool)
+            gait_arrays.update(tip_world_z_m=heights, distal_airborne=airborne)
+            gait_summary.update(
+                swing_steps(gait_arrays["times"], coordinates[:, :, 1:], heights, airborne, gait_arrays["loaded"])
+            )
             gait_summary["sustained_translation_by_env"] = [
                 sustained_translation(
                     gait_arrays["times"],

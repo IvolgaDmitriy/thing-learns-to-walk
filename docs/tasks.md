@@ -113,7 +113,15 @@ accumulating cost, reaching its cap after another 1 s. The cost is disabled at
 stop; it does not require all five fingers to touch simultaneously or carry
 equal loads. Geometry, load and timing thresholds live in the sensor configuration
 and `env.gait`; each added reward can be disabled with its native weight setting.
-These are initial engineering settings requiring training and gait evaluation.
+Two opt-in Flat costs have zero weight by default. `unsupported_tip_height`
+measures each tip's world height above its own settled contact height in units
+of 20 mm. The same unloaded timer gates the cost, including at stop. The worst
+overdue finger contributes, giving a raised tip a progressively smaller cost
+as it approaches the table. The pad sensor still determines actual support.
+`joint_motion` measures mean squared joint speed. Following an exact stop, the
+existing grace period and ramp raise its multiplier from one to six. The term
+uses the commanded stop duration even when the palm or fingers are vibrating.
+These settings require training and gait evaluation.
 
 ## Training and domain randomization
 

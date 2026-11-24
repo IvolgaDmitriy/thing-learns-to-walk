@@ -89,3 +89,31 @@ def sustained_translation(times, coordinates, bearings, touchdowns, speed, durat
             and all(sum(x is not None and x >= 0.2 * speed * window for x in advances) >= 2 for advances in replanted)
         ),
     }
+
+
+def swing_steps(times, world_xy, world_z, airborne, loaded):
+    """Count loaded-to-loaded distal flights with measurable lift and horizontal travel."""
+    counts, flights = [], []
+    dt = float(np.median(np.diff(times))) if len(times) >= 2 else 0.02
+    qualify_ticks = max(1, round(0.12 / dt))
+    for env in range(world_z.shape[1]):
+        steps = np.zeros(5, dtype=int)
+        complete = np.zeros_like(steps)
+        for finger in range(5):
+            air = airborne[:, env, finger]
+            edges = np.diff(np.r_[False, air, False].astype(int))
+            for start, end in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True):
+                if start == 0 or end == len(air) or (end - start) * dt < 0.06 - 1e-8:
+                    continue
+                if not loaded[max(0, start - qualify_ticks) : start, env, finger].any():
+                    continue
+                if not loaded[end : end + qualify_ticks, env, finger].any():
+                    continue
+                z = world_z[:, env, finger]
+                lift = np.max(z[start:end]) - max(z[start - 1], z[end])
+                advance = np.linalg.norm(world_xy[end, env, finger] - world_xy[start - 1, env, finger])
+                complete[finger] += 1
+                steps[finger] += lift >= 0.003 and advance >= 0.005
+        counts.append(steps.tolist())
+        flights.append(complete.tolist())
+    return {"loaded_flights_per_finger_by_env": flights, "clear_swing_steps_per_finger_by_env": counts}

@@ -270,3 +270,42 @@ def test_nominal_flat_pose_has_valid_support_and_holds_without_policy_actions(ha
         assert not rewards.soft_joint_limits(env).any()
     finally:
         env.close()
+
+
+def test_tip_height_shapes_only_prolonged_unloading_relative_to_each_world():
+    nominal = torch.tensor([0.012, 0.01, 0.014, 0.008, 0.01])
+    origins = torch.tensor([[0.0, 0, 0], [0.0, 0, 0.2]])
+    pos = torch.zeros(2, 5, 3)
+    pos[:, :, 2] = nominal + origins[:, 2:3]
+    pos[:, 2, 2] += 0.02
+    age = torch.zeros(2, 5)
+    age[:, 2] = torch.tensor([0.5, 1.2])
+    ref = {"root": [0, 0, 0.08], "footprint": [[0, 0, float(z) - 0.08] for z in nominal]}
+    env = SimpleNamespace(
+        cfg=SimpleNamespace(
+            gait=rewards.GaitCfg(unloaded_timeout_s=0.6, unloaded_ramp_s=0.6),
+            events={"reset": SimpleNamespace(params={"reference": ref})},
+        ),
+        scene=FakeScene(
+            robot=SimpleNamespace(data=SimpleNamespace(site_pos_w=pos)),
+            pad_contact=SimpleNamespace(unloaded_time=age),
+        ),
+    )
+    env.scene.env_origins = origins
+    asset = SimpleNamespace(name="robot", site_ids=list(range(5)))
+    torch.testing.assert_close(rewards.unsupported_tip_height(env, asset), torch.tensor([0.0, 1.0]))
+    pos[1, 2, 2] -= 0.01
+    torch.testing.assert_close(rewards.unsupported_tip_height(env, asset), torch.tensor([0.0, 0.5]))
+
+
+class FakeScene(dict):
+    env_origins: torch.Tensor
+
+
+def test_joint_motion_increases_damping_only_after_stop_grace(monkeypatch):
+    env = SimpleNamespace(
+        cfg=SimpleNamespace(gait=rewards.GaitCfg()),
+        scene={"robot": SimpleNamespace(data=SimpleNamespace(joint_vel=torch.ones(3, 20)))},
+    )
+    monkeypatch.setattr(rewards, "task_state", lambda env: SimpleNamespace(stop_elapsed=torch.tensor([0, 0.4, 1])))
+    torch.testing.assert_close(rewards.joint_motion(env), torch.tensor([1.0, 1.0, 6.0]))

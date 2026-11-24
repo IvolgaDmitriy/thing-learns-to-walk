@@ -53,3 +53,22 @@ def test_sustained_translation_accepts_curved_walking_with_migrating_support():
     result = sustained_translation(times, xy, bearing, touchdowns, 0.04, 30, True)
     assert path[-1, 0] < 0
     assert result["passed"]
+
+
+def test_clear_swing_requires_load_before_and_after_lift_and_ground_travel():
+    import numpy as np
+
+    from thing_learns_to_walk.diagnostics.gait_metrics import swing_steps
+
+    times = np.arange(20) * 0.02
+    xy = np.zeros((20, 1, 5, 2))
+    z = np.zeros((20, 1, 5))
+    air = np.zeros(z.shape, dtype=bool)
+    air[5:10] = True
+    loaded = ~air
+    loaded[10:, 0, 4] = False
+    z[6:9, 0, [0, 1, 4]] = 0.005
+    xy[10:, 0, [0, 2, 4], 0] = 0.006
+    result = swing_steps(times, xy, z, air, loaded)
+    assert result["loaded_flights_per_finger_by_env"] == [[1, 1, 1, 1, 0]]
+    assert result["clear_swing_steps_per_finger_by_env"] == [[1, 0, 0, 0, 0]]

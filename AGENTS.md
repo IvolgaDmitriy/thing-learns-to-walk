@@ -69,6 +69,12 @@ uv run --locked pytest -m 'not gpu'
 uv run --locked pytest tests/test_gpu.py
 ```
 
+For deployment on Linux x86-64, keep the default training environment in
+`.venv/` and install the standalone runner with
+`UV_PROJECT_ENVIRONMENT=.venv-deploy uv sync --locked --no-default-groups --group deploy`.
+Use `walk-export` in the training environment and `.venv-deploy/bin/walk-deploy`
+for dry runs and live execution. Keep hardware acquisition out of the dry-run path.
+
 GPU tests require CUDA in both Torch and Warp and the local imported checkpoints;
 they skip when those prerequisites are missing. Use `walk-train` for right-hand
 training and `walk-play --hand right` or `walk-play --hand left` for playback of

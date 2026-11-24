@@ -78,3 +78,72 @@ A null value means the trial never reached it. Compare `success_fraction` with
 `standing_at_end_fraction` to see how often the hand retained its stance.
 `inter_finger_contact_fraction_by_env` gives the fraction of physics substeps in
 which any two fingers touched in each trial.
+
+## Export and deploy Flat
+
+Training and deployment share the root lockfile. The default training and
+development groups install into `.venv`. On a Linux x86-64 deployment laptop,
+install the CPU runner and Wuji SDK into their own environment:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-deploy uv sync --locked --no-default-groups --group deploy
+```
+
+On the training machine, export a Flat checkpoint to a new directory. Keep
+the run's `params/` next to the checkpoint to use its resolved actor and
+command settings. A standalone checkpoint uses the task defaults and must
+pass the same interface check as playback.
+
+```bash
+uv run --locked walk-export WujiHand2-Flat --checkpoint path/to/model.pt --output logs/deploy/flat
+.venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml --dry-run --steps 250
+```
+
+Copy `policy.onnx` and `config.yaml` together to the deployment laptop. The
+ONNX takes the native raw history, applies side conversion and frozen
+normalization, and returns the deterministic actor output. For a physical
+left hand, export the **right-trained** checkpoint with `--hand left`.
+Export compares ONNX Runtime and PyTorch outputs before publishing the pair.
+
+The scripted dry run walks through passive, prepare, ready and policy states.
+Its mock hand follows sent targets immediately. To exercise the same controls
+with a real DualShock 4 and a mock hand, connect the gamepad by USB or Bluetooth:
+
+```bash
+.venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml --dry-run --joystick /dev/input/js0
+```
+
+For live control, connect the powered Wuji Hand 2 over Ethernet. The SDK
+requires firmware supporting MIT V2 (3.1.0+). Start with a stationary palm
+and commissioned physical-unit gains and effort limits. Use the serial
+number of the physical hand matching the export:
+
+```bash
+.venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml --serial DEVICE_SN --joystick /dev/input/js0
+```
+
+| Input | Effect |
+| --- | --- |
+| D-pad left / right in passive | Select the previous / next YAML supplied on the command line |
+| Hold L1 and press Triangle | Enable and approach the selected nominal pose at the joint speed limits |
+| Hold R1 and press Cross in ready | Start the selected policy with fresh history and targets |
+| Left stick up / left, right stick left | Forward / left translation, counterclockwise yaw in the stance frame |
+| Circle | Disable joints and enter passive |
+| Ctrl-C | Disable joints, close SDK resources and exit |
+
+Pass multiple YAML paths for different checkpoints of the same hand. Flat is
+the first supported controller. Selection requires returning to passive, and
+the terminal prints the active slot and state. The policy integrates one
+action every 20 ms. The 200 Hz publisher filters targets at the exported
+cutoff and bounds joint speed and position. Physical transport supplies its
+own delay. MIT V2 retains the device's gains and caps each device effort limit
+at the exported model limit. Readback is checked before enabling.
+
+The SDK reports accelerometer and gyro data in the IMU frame. The runner
+uses the exported MJCF wrist IMU rotation and a gyro/accelerometer gravity
+estimate. Verify the physical IMU mounting and stationary gravity direction
+for your hand revision before commissioning. Stale telemetry, joint faults
+or a disconnected joystick end the live loop and disable the hand.
+[Wuji Hand 2 SDK examples](https://github.com/wuji-technology/wuji-sdk/tree/v2026.11.23/examples/python/wuji_hand_2)
+and the [IMU reference](https://docs.wuji.tech/docs/en/wuji-hand/latest/sdk-reference/imu)
+describe the device interfaces used here.

@@ -21,7 +21,7 @@ uv run --locked walk-train WujiHand2-Flat
 uv run --locked walk-play WujiHand2-Flat --checkpoint path/to/model.pt
 ```
 
-[Training, playback and evaluation](docs/workflows.md) ·
+[Training, playback and evaluation](docs/workflows.md) · [Export and deployment](docs/workflows.md#export-and-deploy-flat) ·
 [Task settings](docs/tasks.md) · [Policy interface](docs/policy-interface.md)
 
 ## Acknowledgments

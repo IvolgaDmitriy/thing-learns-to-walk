@@ -10,35 +10,42 @@ readme = "README.md"
 requires-python = ">=3.13,<3.14"
 license = "MIT"
 license-files = ["LICENSE", "src/thing_learns_to_walk/assets/wuji_hand2/LICENSE"]
-dependencies = [
-    "mjlab[cu128]==1.6.0",
-    # Newer mjviser releases install mujoco-core over mjlab's MuJoCo 3.11 package.
-    "mjviser==0.0.14",
-    "mujoco~=3.11.0",
-    "numpy>=2,<3",
-    "scipy>=1.15,<2",
-    "torch>=2.10,<2.11",
-    "tyro>=1.0.1",
-    "viser>=1.0.27",
-]
+dependencies = ["numpy>=2,<3", "pyyaml>=6,<7"]
 
 [project.entry-points."mjlab.tasks"]
 thing_learns_to_walk = "thing_learns_to_walk.tasks"
 
 [project.scripts]
+walk-deploy = "thing_deploy.cli:main"
+walk-export = "thing_learns_to_walk.scripts.export:main"
 walk-list = "thing_learns_to_walk.scripts.list_envs:main"
 walk-train = "thing_learns_to_walk.scripts.train:main"
 walk-play = "thing_learns_to_walk.scripts.play:main"
 walk-evaluate = "thing_learns_to_walk.scripts.evaluate:main"
 
 [dependency-groups]
+train = [
+    "mjlab[cu128]==1.6.0",
+    # Newer mjviser releases install mujoco-core over mjlab's MuJoCo 3.11 package.
+    "mjviser==0.0.14",
+    "mujoco~=3.11.0",
+    "onnx>=1.17,<2",
+    "onnxruntime>=1.20,<2",
+    "scipy>=1.15,<2",
+    "torch>=2.10,<2.11",
+    "tyro>=1.0.1",
+    "viser>=1.0.27",
+]
+deploy = ["onnxruntime>=1.20,<2", "wuji-sdk>=2026.11.23,<2027"]
 dev = ["pytest>=9,<10", "ruff>=0.15,<1"]
 
 [tool.uv]
+default-groups = ["train", "dev"]
 required-version = ">=0.11.3"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [tool.uv.build-backend]
+module-name = ["thing_learns_to_walk", "thing_deploy"]
 source-include = ["docs/**", "tests/**", "uv.lock", ".python-version"]
 
 # Extras on dependencies do not propagate their uv source configuration.

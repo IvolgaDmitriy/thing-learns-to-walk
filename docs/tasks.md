@@ -1,6 +1,6 @@
 # Locomotion tasks
 
-Both tasks train the right WujiHand 2 to follow a planar velocity and yaw command.
+The walking tasks train the right WujiHand 2 to follow a planar velocity and yaw command.
 Baseline implements the crawling protocol from *Fingers as Legs* in MuJoCo.
 The 80 g dorsal payload, palm mass variation and IMU noise are modeled in this
 repository. [Paper](https://arxiv.org/abs/2609.17172)
@@ -31,9 +31,32 @@ After 0.6 s without support, the unloading penalty ramps up over the next 0.6 s.
 [Flat configuration](../src/thing_learns_to_walk/tasks/flat/env_cfg.py) ·
 [Reward terms and weights](../src/thing_learns_to_walk/tasks/flat/rewards.py)
 
+## GetUp
+
+`WujiHand2-GetUp` recovers the settled Baseline stance at any heading. Training
+uses 2048 right hands. On reset, joint angles are sampled within their limits,
+self-intersecting poses are rejected, and the lowest collision surface is
+placed on the table. Orientations cover the full sphere. In training, 20% of
+starts are near the stance to practice the final lift and hold. Evaluation uses
+unrestricted starts for every trial.
+
+The recovery critic takes 295 simulator values and the 392-value actor history.
+Its hidden layers have 1024, 1024, 512 and 256 units. The privileged inputs include
+drive state, physical randomization, per-finger pad loads and time under the
+zero command. GetUp uses the same physical randomization schedule as Flat.
+
+The reward first encourages leveling the palm. As it turns upright, height and
+joint posture become more important. Each pair of fingers in contact incurs a
+weight of −1, averaged over the four physics substeps per policy step. The
+penalty covers all finger links and tip pads. Contact with the table is allowed
+while turning over.
+A successful recovery requires 0.5 s within 12° of level and 15 mm of nominal
+height, all joints within 0.30 rad of the reference, at least three loaded
+fingertips, no palm contact and low palm and joint speeds.
+
 ## Training schedule
 
-Both tasks run 13,000 PPO updates from scratch, with 24 policy steps per update.
+All three tasks run 13,000 PPO updates from scratch, with 24 policy steps per update.
 Mild IMU noise and bias apply throughout. At update 8000, training enables
 physical randomization at episode reset, including friction, drive gains, effort
 limits, palm mass and center of mass. Playback uses nominal dynamics.

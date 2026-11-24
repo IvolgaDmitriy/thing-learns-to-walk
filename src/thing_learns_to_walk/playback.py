@@ -37,7 +37,8 @@ def play_env_cfg(right_cfg, hand: HandSide = "right"):
         for term in terms.values():
             if "offset" in term.params:
                 term.params["offset"] = list(mirror_root((0, 0, 0, *term.params["offset"]))[3:])
-    cfg.rewards["footprint"].params["reference"] = reference["footprint"]
+    if "footprint" in cfg.rewards:
+        cfg.rewards["footprint"].params["reference"] = reference["footprint"]
     return cfg
 
 

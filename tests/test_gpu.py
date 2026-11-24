@@ -15,18 +15,21 @@ from thing_learns_to_walk.runner import HandOnPolicyRunner
 pytestmark = pytest.mark.gpu
 
 
-@pytest.mark.parametrize("variant", ["baseline", "flat"])
+@pytest.mark.parametrize(
+    ("name", "actor_size", "critic_size"), [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295)]
+)
 @pytest.mark.parametrize("hand", ["right", "left"])
-def test_native_policy_rolls_out_on_cuda(variant, hand, tmp_path):
+def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tmp_path):
     if not torch.cuda.is_available():
         pytest.skip("Torch CUDA unavailable")
     wp.init()
     if not wp.is_cuda_available():
         pytest.skip("Warp CUDA unavailable")
-    task = f"WujiHand2-{variant.capitalize()}"
+    task = f"WujiHand2-{name}"
     right_cfg = load_env_cfg(task, play=True)
     right_cfg.scene.num_envs = 4
-    right_cfg.commands["twist"].debug_vis = False
+    if "twist" in right_cfg.commands:
+        right_cfg.commands["twist"].debug_vis = False
     source_env = ManagerBasedRlEnv(right_cfg, device="cuda:0")
     checkpoint = tmp_path / "model.pt"
     try:
@@ -49,11 +52,12 @@ def test_native_policy_rolls_out_on_cuda(variant, hand, tmp_path):
         assert env.sim.model.body_mass.is_cuda
         assert env.sim.wp_data.qpos.device.is_cuda
         assert env.sim.wp_model.body_mass.device.is_cuda
-        env.command_manager.get_term("twist").set_command(0.04)
+        if "twist" in right_cfg.commands:
+            env.command_manager.get_term("twist").set_command(0.04)
         with torch.inference_mode():
             obs = wrapped.get_observations()
-            assert obs["actor"].shape == (4, 392)
-            assert obs["critic"].shape == (4, 295 if variant == "flat" else 96)
+            assert obs["actor"].shape == (4, actor_size)
+            assert obs["critic"].shape == (4, critic_size)
             for _ in range(100):
                 actions = policy(obs)
                 assert actions.shape == (4, 20) and torch.isfinite(actions).all()

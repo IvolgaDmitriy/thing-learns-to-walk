@@ -23,6 +23,9 @@ walk-train = "thing_learns_to_walk.scripts.train:main"
 walk-play = "thing_learns_to_walk.scripts.play:main"
 walk-evaluate = "thing_learns_to_walk.scripts.evaluate:main"
 walk-imu = "thing_deploy.imu_calibration:main"
+walk-imu-ekf = "thing_deploy.imu_ekf:main"
+walk-imu-tune = "thing_deploy.imu_ekf_tune:main"
+walk-imu-view = "thing_deploy.imu_view:main"
 
 [dependency-groups]
 train = [
@@ -39,6 +42,7 @@ train = [
 ]
 deploy = ["onnxruntime>=1.20,<2", "wuji-sdk>=2026.11.23,<2027"]
 imu = ["mcap-ros2-support>=0.5,<1"]
+imu-view = [{ include-group = "imu" }, "matplotlib>=3.10,<4", "tornado>=6,<7", "wuji-sdk>=2026.11.23,<2027"]
 dev = ["pytest>=9,<10", "ruff>=0.15,<1"]
 
 [tool.uv]

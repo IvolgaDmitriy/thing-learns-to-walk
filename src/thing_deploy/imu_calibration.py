@@ -83,7 +83,7 @@ def read_bag(path, topic, clock="header"):
     return Recording(time, values[:, :3], values[:, 3:], metadata)
 
 
-def protocol_template():
+def protocol_template(ekf=False):
     def static(name, up, use):
         return {
             "name": name,
@@ -130,9 +130,39 @@ def protocol_template():
             }
         )
     segments.append(static("table_end", "+y", "check"))
+    if ekf:
+        fit = [segment for segment in segments if segment["use"] == "fit"]
+        check = [segment for segment in segments if segment["use"] == "check" and segment["kind"] != "translation"]
+        final = check.pop()
+        translations = (
+            ("lift", [0, 0.10, 0], False),
+            ("lower", [0, -0.10, 0], False),
+            ("slide_fingers", [0, 0, -0.10], True),
+            ("slide_back", [0, 0, 0.10], True),
+            ("slide_thumb", [0.10, 0, 0], True),
+            ("slide_little", [-0.10, 0, 0], True),
+        )
+        for use, block in (("fit", fit), ("check", check)):
+            for name, displacement, fixed in translations:
+                block.append(
+                    {
+                        "name": f"{use}_{name}",
+                        "kind": "translation",
+                        "use": use,
+                        "start_s": None,
+                        "end_s": None,
+                        "up_axis": "+y",
+                        "displacement_m": displacement,
+                        "fixed_orientation": fixed,
+                        "relative_tilt_uncertainty_deg": 1.0 if fixed else 10.0,
+                    }
+                )
+        segments = fit + check + [final]
     return {
         "schema_version": 1,
         "hand": "left",
+        "raw_imu_convention": "wuji_sdk_native",
+        "device_serial": None,
         "reference": "Native left l_wrist / policy palm, before HandAdapter",
         "pose_uncertainty_deg": 10.0,
         "turn_uncertainty_deg": 15.0,
@@ -495,6 +525,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     template = sub.add_parser("template", help="write a manual protocol with unfilled time windows")
     template.add_argument("output", type=Path)
+    template.add_argument("--ekf", action="store_true", help="collect fit-first and held-out EKF trials (37 windows)")
     for command in ("inspect", "analyze"):
         child = sub.add_parser(command)
         child.add_argument("bag", type=Path)
@@ -508,7 +539,7 @@ def main():
         if args.command == "template":
             args.output.parent.mkdir(parents=True, exist_ok=True)
             with args.output.open("x") as stream:
-                yaml.safe_dump(protocol_template(), stream, sort_keys=False)
+                yaml.safe_dump(protocol_template(ekf=args.ekf), stream, sort_keys=False)
             print(f"Fill time windows in {args.output}; see docs/imu-policy-check.md for actions and axes.")
             return
         recording = read_bag(args.bag, args.topic, args.clock)

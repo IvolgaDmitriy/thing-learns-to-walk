@@ -58,27 +58,29 @@ displacement signs. Label all six poses by the axis actually pointing upward.
 The casing can tilt the palm frame even on a flat table; include that in the
 pose uncertainty.
 
-## Recording sequence
+## Recording sequence for calibration and initial EKF tuning
 
 Keep a short time log of starts/ends relative to the **first IMU sample**. Your
 recorder's existing markers or a spoken/video log can help but are optional.
 The analyzer does not guess which motion happened from the sensor itself.
 
-1. **Initial rest, 90 seconds.** Fully rest the hand on the table with extended
-   fingers and no commands. Do not touch it. Select the final 30–60 seconds as
+Use the `--ekf` template below: **37 windows**, all `fit` trials first and all
+`check` trials afterward. Only the fit prefix determines calibration and EKF
+settings; check data is reserved for evaluation.
+
+1. **Initial rest, 180 seconds.** Fully rest the hand on the table with extended
+   fingers and no commands. Do not touch it. Select the final 60–120 seconds as
    `table_start` (`+y`, `use: fit`). This estimates gyro zero and records a
-   stationary baseline; it does not guarantee thermal equilibrium.
+   stationary baseline; it does not guarantee thermal equilibrium. At least
+   30 seconds of selected supported rest is required by the tuner.
 2. **Five more static poses, 10–15 seconds each.** Turn the hand over (`-y`
    upward), then hold the thumb side upward (`+x`), little-finger side upward
    (`-x`), wrist end upward (`+z`), and finger direction upward (`-z`). Support
    the casing with a book/box or hold it steadily. Wait 2–3 seconds after
    repositioning and select only the central 5–8 seconds. These are `pose_*`,
    `use: fit`.
-3. **Repeat all six poses independently.** Put the hand down and reposition it
-   again. Select central holds as `check_*`, `use: check`. Do not reuse the fit
-   windows: the repetition tests whether the correction works on new data.
-4. **Six turns, one movement per window.** Start each pair palm down, back
-   upward. Include about one second stationary before and after each movement.
+3. **Six turns, one movement per window.** Start each pair palm down, back
+   upward. Include two seconds stationary before and three after each movement.
    Turn smoothly over roughly 2–3 seconds, stopping at approximately a quarter
    turn. Hold, then reverse as a **separate** window starting at that endpoint.
    These are `turn_fit_*`.
@@ -89,21 +91,35 @@ The analyzer does not guess which motion happened from the sensor itself.
    | `y` | Turn left/counterclockwise as seen from above, keeping the hand flat | Turn back clockwise |
    | `z` | Raise the thumb edge about the wristward axis | Lower that edge back to flat |
 
-5. **Repeat the six turns** as `turn_check_*`, a little faster or slower (about
+4. **Six fit translations.** Lift/lower the hand about 10 cm (`fit_lift`,
+   `fit_lower`). Place it on a rigid book or board supported by the table.
+   Slide the platform about 10 cm toward the fingers and back
+   (`fit_slide_fingers`, `fit_slide_back`), then toward the thumb and little-finger
+   sides (`fit_slide_thumb`, `fit_slide_little`). Keep it flat on the table,
+   without yawing or tilting. Include two seconds of rest before and three after
+   each one-way movement; use about 1–3 seconds for the movement itself.
+
+   The four tabletop trials have `fixed_orientation: true`: the true gravity
+   direction stays constant during acceleration. Their reference comes from
+   the initial stationary margin, so the exact absolute pose is unnecessary.
+   Keep `relative_tilt_uncertainty_deg` realistic (default 1 degree), including
+   rocking/slipping. Freehand lifting is not a precise fixed-orientation
+   reference. Distance is supplementary and is not used to fit the EKF.
+5. **Repeat all six static poses independently** as `check_*`, `use: check`.
+   Put the hand down and reposition it again. Do not reuse fit windows.
+6. **Repeat the six turns** as `turn_check_*`, a little faster or slower (about
    1–2 or 4–5 seconds). These independently check direction, scale and timing.
    A nominal 90-degree turn might actually be 75–105 degrees. The analyzer
    retains the documented rad/s gyro scale and reports apparent scale separately.
    Never put outward and return motions in one turn window: they cancel.
-6. **Level translations.** Return to the initial palm-down orientation. Lift the
-   entire hand about 10 cm (`lift`), hold still at the top, then lower it
-   (`lower`). Slide about 10 cm toward the fingers (`slide_fingers`) and back
-   (`slide_back`). Use separate rest-to-rest windows, each with about one second
-   stationary at both ends. Keep palm orientation approximately constant.
-7. **Final rest, 60 seconds.** Return to the initial position and record
+7. **Repeat the six translations** as `check_lift`, `check_lower` and the four
+   `check_slide_*` windows. Use different acceleration/speed from the fit trials,
+   keeping the same pauses and supported tabletop orientation.
+8. **Final rest, 60 seconds.** Return to the initial position and record
    `table_end`, `use: check`. Its residual gyro mean exposes bias changes across
    the session.
 
-This is 29 annotated windows, usually about 8–12 minutes including repositioning.
+This is 37 annotated windows, usually about 12–18 minutes including repositioning.
 More repetitions are useful if a result changes with how you hold the casing.
 
 ## Run the analyzer
@@ -112,7 +128,7 @@ Install the small offline environment, independently of training/deployment:
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-imu uv sync --locked --no-default-groups --group imu
-.venv-imu/bin/walk-imu template logs/imu/session/protocol.yaml
+.venv-imu/bin/walk-imu template logs/imu/session/protocol.yaml --ekf
 .venv-imu/bin/walk-imu inspect logs/imu/session/bag --topic /hand/imu
 ```
 
@@ -127,13 +143,20 @@ static windows exclude positioning; turn windows include the complete one-way
 motion and stationary margins. Update nominal angles/displacements if needed.
 The six fit poses and signed fit turns about all three axes are required.
 Remove unrecorded check windows; incomplete validation produces `inconclusive`.
+For EKF tuning all fit windows must precede all checks. The old template without
+`--ekf` remains available for the original sensor/interface comparison.
+Set `device_serial` if live viewing should require that physical hand.
+`raw_imu_convention: wuji_sdk_native` declares that the ROS recording preserves
+SDK axes, signs and SI units. Driver-side rotation/filtering/scaling must be
+accounted for before using its calibration with the direct SDK viewer. A matching
+frame name alone does not establish compatibility.
 
 ```yaml
 - name: table_start
   kind: static
   use: fit
-  start_s: 30.0
-  end_s: 85.0
+  start_s: 60.0
+  end_s: 175.0
   up_axis: +y
   resting: true
 ```
@@ -143,7 +166,11 @@ Remove unrecorded check windows; incomplete validation produces `inconclusive`.
   --protocol logs/imu/session/protocol.yaml --output logs/imu/session/result
 ```
 
-The output directory must be new. It contains:
+For filtering and parameter selection, continue with
+[EKF tuning, replay and direct SDK visualization](imu-ekf.md). ROS 2 supplies the
+bench recording; live visualization uses the Python SDK and plotting packages.
+
+The original comparison's output directory must be new. It contains:
 
 - `report.md`: conclusion, current/corrected comparison and limitations.
 - `report.json`: per-segment errors, timing, correction candidates, training

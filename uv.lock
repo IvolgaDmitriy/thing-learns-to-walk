@@ -1579,6 +1579,12 @@ dev = [
 imu = [
     { name = "mcap-ros2-support", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
 ]
+imu-view = [
+    { name = "matplotlib", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "mcap-ros2-support", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "tornado", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "wuji-sdk", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+]
 train = [
     { name = "mjlab", extra = ["cu128"], marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "mjviser", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
@@ -1607,6 +1613,12 @@ dev = [
     { name = "ruff", specifier = ">=0.15,<1" },
 ]
 imu = [{ name = "mcap-ros2-support", specifier = ">=0.5,<1" }]
+imu-view = [
+    { name = "matplotlib", specifier = ">=3.10,<4" },
+    { name = "mcap-ros2-support", specifier = ">=0.5,<1" },
+    { name = "tornado", specifier = ">=6,<7" },
+    { name = "wuji-sdk", specifier = ">=2026.11.23,<2027" },
+]
 train = [
     { name = "mjlab", extras = ["cu128"], specifier = "==1.6.0" },
     { name = "mjviser", specifier = "==0.0.14" },
@@ -1681,6 +1693,16 @@ dependencies = [
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c7/60/59bb9c8b67cce356daeed4cb96a717caa4f69c9822f72e223a0eae7a9bd9/torchvision-0.25.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:855c0dc6d37f462482da7531c6788518baedca1e0847f3df42a911713acdfe52", size = 8071522, upload-time = "2026-01-21T16:27:29.392Z" },
     { url = "https://files.pythonhosted.org/packages/76/ad/f4c985ad52ddd3b22711c588501be1b330adaeaf6850317f66751711b78c/torchvision-0.25.0-cp313-cp313t-manylinux_2_28_x86_64.whl", hash = "sha256:c4d395cb2c4a2712f6eb93a34476cdf7aae74bb6ea2ea1917f858e96344b00aa", size = 8089557, upload-time = "2026-01-21T16:27:27.666Z" },
+]
+
+[[package]]
+name = "tornado"
+version = "6.6.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/64/2b/8ff2b41620cbba0eeb0862fed21dcaa5a2ad36c6dd9bb465f9ff7a147be2/tornado-6.6.1.tar.gz", hash = "sha256:28e6311402af59c8b02e3fa0f5e7d8eb465b25081381803b127d97e6a4395d5a", size = 623388, upload-time = "2026-11-09T21:09:22.71Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/38/4d/c65ea949a3cdc185f1afac8c337074d4f2d029b48293d2db4d2c3dea4849/tornado-6.6.1-cp311-abi3-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:1b6ff57cc69b339f8feb9e7b567b0e0eacb16bfaf234159496623ef7a67ba640", size = 534470, upload-time = "2026-11-09T21:08:24.27Z" },
+    { url = "https://files.pythonhosted.org/packages/18/11/b5107ac6a278387635d73d283e7ab5a5c76fb8ccf402efa57006ea25852f/tornado-6.6.1-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:6596f3e939962f13099ce8d1a96b83226e908ca369b193370a6efa84585a1601", size = 534676, upload-time = "2026-11-09T21:08:37.209Z" },
 ]
 
 [[package]]

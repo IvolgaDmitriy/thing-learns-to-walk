@@ -83,6 +83,16 @@ The offline numerical tests run with
 `.venv/bin/pytest tests/test_imu_calibration.py`; add `--group dev` to the isolated
 IMU environment to run the MCAP decoding tests there as well.
 
+For initial gravity EKF tuning, collect `walk-imu template PATH --ekf` with all
+fit trials before independent checks. Use `walk-imu-tune BAG --topic TOPIC
+--protocol PATH --output NEW_DIRECTORY` and `walk-imu-ekf CONFIG BAG --topic TOPIC
+--output NEW.csv`. Install `--group imu-view` for `walk-imu-view CONFIG --serial
+DEVICE_SN` (direct read-only SDK IMU) or `--bag BAG --topic TOPIC` replay. No ROS
+runtime is needed for SDK viewing. See `docs/imu-ekf.md`; validate with
+`.venv-imu/bin/pytest tests/test_imu_calibration.py tests/test_imu_ekf.py` after
+installing `--group dev`. Headless figure export uses `--bag`, `--headless` and
+`--output NEW.png` and never acquires hardware.
+
 GPU tests require CUDA in both Torch and Warp and the local imported checkpoints;
 they skip when those prerequisites are missing. Use `walk-train` for right-hand
 training and `walk-play --hand right` or `walk-play --hand left` for playback of

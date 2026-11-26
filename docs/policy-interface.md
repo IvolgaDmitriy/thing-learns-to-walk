@@ -18,6 +18,12 @@ concatenate the terms in the order below. Joint order is finger-major, from
 | `last_action` | 20 | Previous action |
 | `command` | 3 | Forward and left velocity (m/s), counterclockwise yaw rate (rad/s) |
 
+Hardware does not need to supply a quaternion: gyro and accelerometer data can
+produce these IMU terms through a sensor-to-palm transform and a gravity estimator.
+Linear acceleration is not itself the policy's `gravity` observation. Use the
+[passive left-hand IMU check](imu-policy-check.md) to compare a recording with the
+current preprocessing before deciding about sensor adaptation or retraining.
+
 Commands use the stance frame V, with orientation `q_palm * q_offset` in
 MuJoCo's wxyz convention. The offset removes nominal palm tilt. V follows
 the palm as it tilts during motion.

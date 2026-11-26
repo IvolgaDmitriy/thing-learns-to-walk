@@ -75,6 +75,14 @@ For deployment on Linux x86-64, keep the default training environment in
 Use `walk-export` in the training environment and `.venv-deploy/bin/walk-deploy`
 for dry runs and live execution. Keep hardware acquisition out of the dry-run path.
 
+For passive left-hand IMU comparison from ROS 2 MCAP recordings, use
+`UV_PROJECT_ENVIRONMENT=.venv-imu uv sync --locked --no-default-groups --group imu`.
+Run `.venv-imu/bin/walk-imu template logs/imu/session/protocol.yaml`, then use
+`walk-imu inspect` and `walk-imu analyze` as described in `docs/imu-policy-check.md`.
+The offline numerical tests run with
+`.venv/bin/pytest tests/test_imu_calibration.py`; add `--group dev` to the isolated
+IMU environment to run the MCAP decoding tests there as well.
+
 GPU tests require CUDA in both Torch and Warp and the local imported checkpoints;
 they skip when those prerequisites are missing. Use `walk-train` for right-hand
 training and `walk-play --hand right` or `walk-play --hand left` for playback of

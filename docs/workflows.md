@@ -142,7 +142,8 @@ at the exported model limit. Readback is checked before enabling.
 The SDK reports accelerometer and gyro data in the IMU frame. The runner
 uses the exported MJCF wrist IMU rotation and a gyro/accelerometer gravity
 estimate. Verify the physical IMU mounting and stationary gravity direction
-for your hand revision before commissioning. Stale telemetry, joint faults
+for your hand revision with the [passive MCAP check](imu-policy-check.md) before
+commissioning. Stale telemetry, joint faults
 or a disconnected joystick end the live loop and disable the hand.
 [Wuji Hand 2 SDK examples](https://github.com/wuji-technology/wuji-sdk/tree/v2026.11.23/examples/python/wuji_hand_2)
 and the [IMU reference](https://docs.wuji.tech/docs/en/wuji-hand/latest/sdk-reference/imu)

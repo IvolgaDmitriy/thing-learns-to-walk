@@ -22,6 +22,7 @@ walk-list = "thing_learns_to_walk.scripts.list_envs:main"
 walk-train = "thing_learns_to_walk.scripts.train:main"
 walk-play = "thing_learns_to_walk.scripts.play:main"
 walk-evaluate = "thing_learns_to_walk.scripts.evaluate:main"
+walk-imu = "thing_deploy.imu_calibration:main"
 
 [dependency-groups]
 train = [
@@ -37,6 +38,7 @@ train = [
     "viser>=1.0.27",
 ]
 deploy = ["onnxruntime>=1.20,<2", "wuji-sdk>=2026.11.23,<2027"]
+imu = ["mcap-ros2-support>=0.5,<1"]
 dev = ["pytest>=9,<10", "ruff>=0.15,<1"]
 
 [tool.uv]

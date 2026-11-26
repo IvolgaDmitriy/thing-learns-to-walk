@@ -22,7 +22,8 @@ uv run --locked walk-play WujiHand2-Flat --checkpoint path/to/model.pt
 ```
 
 [Training, playback and evaluation](docs/workflows.md) · [Export and deployment](docs/workflows.md#export-and-deploy-flat) ·
-[Task settings](docs/tasks.md) · [Policy interface](docs/policy-interface.md)
+[Task settings](docs/tasks.md) · [Policy interface](docs/policy-interface.md) ·
+[Left-hand IMU check](docs/imu-policy-check.md)
 
 ## Acknowledgments
 

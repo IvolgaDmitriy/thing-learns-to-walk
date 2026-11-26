@@ -1,5 +1,6 @@
 .venv/
 .venv-deploy/
+.venv-imu/
 __pycache__/
 *.py[codz]
 *.egg-info/

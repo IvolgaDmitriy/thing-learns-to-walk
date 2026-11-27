@@ -12,6 +12,7 @@ import numpy as np
 
 from .gamepad import Gamepad, Input
 from .hand import DryHand, WujiHand
+from .imu_ekf import load_bundle, validate_deployment_imu
 from .policy import load_policy
 
 
@@ -60,7 +61,7 @@ class Controller:
             if (q < policy.lower).any() or (q > policy.upper).any():
                 raise ValueError("Enabled pose outside policy joint limits")
             self.output = q.copy()
-            self.state = State.PREPARE
+            self.state = State.PREPARE if policy.requires_nominal_start else State.READY
             self.prepare_ticks = 0
 
         if self.state == State.PREPARE:
@@ -71,9 +72,11 @@ class Controller:
             elif self.prepare_ticks * dt > 5:
                 raise TimeoutError("Hand did not reach the policy starting pose")
         elif self.state == State.READY and event == "run":
-            if np.max(np.abs(q - policy.nominal)) >= 0.12:
+            if policy.requires_nominal_start and np.max(np.abs(q - policy.nominal)) >= 0.12:
                 raise ValueError("Measured hand moved outside the ready pose")
-            policy.reset()
+            policy.reset(q)
+            if not policy.requires_nominal_start:
+                self.output = q.copy()
             self.phase = 0
             self.state = State.POLICY
 
@@ -103,6 +106,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="scripted inputs and mock hand")
     mode.add_argument("--serial", help="enable live mode for this specific Wuji Hand 2")
+    parser.add_argument("--imu-config", type=Path, help="calibrated gravity EKF bundle; required for a live left hand")
     parser.add_argument("--joystick", type=Path, help="Linux joydev path (live default: /dev/input/js0)")
     parser.add_argument("--steps", type=int, help="number of policy steps in scripted dry run (default 100)")
     args = parser.parse_args()
@@ -111,6 +115,12 @@ def main():
     policies = [load_policy(config) for config in args.configs]
     if len({p.config["hand"] for p in policies}) != 1:
         parser.error("All policy slots must target the same physical hand")
+    imu_bundle = load_bundle(args.imu_config) if args.imu_config else None
+    if args.serial and policies[0].config["hand"] == "left" and imu_bundle is None:
+        parser.error("Live left-hand deployment requires --imu-config from walk-imu-tune")
+    if imu_bundle is not None:
+        for policy in policies:
+            validate_deployment_imu(imu_bundle, policy.config, args.serial)
     scripted = args.dry_run and args.joystick is None
     with ExitStack() as stack:
         if not scripted:
@@ -118,7 +128,7 @@ def main():
             stack.callback(signal.signal, signal.SIGTERM, previous)
             device = args.joystick or Path("/dev/input/js0")
             pad = Gamepad(stack.enter_context(device.open("rb", buffering=0)))
-        hand = DryHand(policies[0]) if args.dry_run else WujiHand(stack, policies[0], args.serial)
+        hand = DryHand(policies[0]) if args.dry_run else WujiHand(stack, policies[0], args.serial, imu_bundle)
         controller = Controller(policies, hand)
         if args.dry_run:
             stack.callback(hand.disable)

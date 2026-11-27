@@ -176,16 +176,28 @@ def protocol_template(ekf=False):
     }
 
 
-def model_rotation():
-    """Read the native left mounting hypothesis; its site is a direct wrist child."""
+def model_mounting():
+    """Read the manufacturer's IMU pose relative to the native left wrist."""
     from importlib.resources import files
 
-    path = files("thing_learns_to_walk").joinpath("assets/wuji_hand2/mjcf/left.xml")
-    root = ElementTree.fromstring(path.read_text())
+    source = "assets/wuji_hand2/mjcf/left.xml"
+    xml = files("thing_learns_to_walk").joinpath(source).read_bytes()
+    root = ElementTree.fromstring(xml)
     site = root.find(".//body[@name='l_wrist']/site[@name='l_wrist_imu_frame']")
-    w, x, y, z = np.fromstring(site.attrib["quat"], sep=" ")
-    norm = math.sqrt(w * w + x * x + y * y + z * z)
-    w, x, y, z = (v / norm for v in (w, x, y, z))
+    quaternion = np.fromstring(site.attrib["quat"], sep=" ")
+    return {
+        "source": source,
+        "source_xml_sha256": hashlib.sha256(xml).hexdigest(),
+        "body": "l_wrist",
+        "site": "l_wrist_imu_frame",
+        "position_m": np.fromstring(site.attrib["pos"], sep=" ").tolist(),
+        "quaternion_wxyz": (quaternion / np.linalg.norm(quaternion)).tolist(),
+    }
+
+
+def model_rotation():
+    """Rotate sensor vectors into native left palm using the manufacturer pose."""
+    w, x, y, z = model_mounting()["quaternion_wxyz"]
     return np.array(
         [
             [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
@@ -251,6 +263,10 @@ def windows(recording, protocol):
             angle = float(segment["angle_deg"])
             if segment["axis"] not in "xyz" or len(segment["axis"]) != 1 or not 15 <= abs(angle) <= 180:
                 raise ValueError(f"Invalid rotation axis/angle: {name}")
+        if segment["kind"] != "static" and "reference_margin_s" in segment:
+            margin = float(segment["reference_margin_s"])
+            if not 0.1 <= margin < (end - start) / 2:
+                raise ValueError(f"Invalid stationary reference margin: {name}")
         index = np.flatnonzero((recording.time >= start) & (recording.time <= end))
         if len(index) < 20 or recording.time[index[-1]] - recording.time[index[0]] < 0.5:
             raise ValueError(f"Too few samples/too short: {name}")

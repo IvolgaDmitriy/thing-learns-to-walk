@@ -25,8 +25,11 @@ def vector(value, size):
 
 
 class VelocityPolicy:
+    task = "WujiHand2-Flat"
+    requires_nominal_start = True
+
     def __init__(self, model: bytes, config):
-        if config["task"] != "WujiHand2-Flat":
+        if config["task"] != self.task:
             raise ValueError("Unsupported deployment controller or task")
         if config["joint_order"] != JOINTS or tuple(config["observation_order"]) != TERMS or config["history"] != 8:
             raise ValueError("Incompatible joint or observation layout")
@@ -45,10 +48,12 @@ class VelocityPolicy:
                 raise ValueError(f"Incompatible ONNX {name}")
         self.config = config
         self.command_limits = vector(config["command_limits"], 3)
-        if (
-            np.any(self.command_limits <= 0)
-            or min(config["action_scale"], config["max_linear_speed"], config["cutoff_hz"]) <= 0
-        ):
+        invalid_commands = (
+            np.any(self.command_limits <= 0) or config["max_linear_speed"] <= 0
+            if self.requires_nominal_start
+            else np.any(self.command_limits != 0) or config["max_linear_speed"] != 0
+        )
+        if invalid_commands or min(config["action_scale"], config["cutoff_hz"]) <= 0:
             raise ValueError("Invalid control or command limits")
         self.nominal = vector(config["nominal_rad"], 20)
         self.lower = vector(config["min_rad"], 20)
@@ -61,12 +66,14 @@ class VelocityPolicy:
             raise ValueError("Nominal pose outside joint limits")
         self.reset()
 
-    def reset(self):
+    def reset(self, positions=None):
         self.history = deque(maxlen=self.config["history"])
         self.previous = np.zeros(20, dtype=np.float32)
         self.target = self.nominal.copy()
 
     def step(self, positions, gravity, gyro, sticks):
+        if self.target is None:
+            raise ValueError("Initialize recovery targets from measured joint positions")
         command = vector(sticks, 3).clip(-1, 1) * self.command_limits
         linear = np.linalg.norm(command[:2])
         if linear > self.config["max_linear_speed"]:
@@ -89,7 +96,19 @@ class VelocityPolicy:
         return self.target
 
 
-CONTROLLERS = {"flat_velocity_v1": VelocityPolicy}
+class RecoveryPolicy(VelocityPolicy):
+    task = "WujiHand2-GetUp"
+    requires_nominal_start = False
+
+    def reset(self, positions=None):
+        super().reset()
+        # Match RecoveryAction.reset(): a fallen hand starts from measured q.
+        self.target = None if positions is None else vector(positions, 20).copy()
+        if self.target is not None and ((self.target < self.lower).any() or (self.target > self.upper).any()):
+            raise ValueError("Recovery start pose outside joint limits")
+
+
+CONTROLLERS = {"flat_velocity_v1": VelocityPolicy, "getup_position_v1": RecoveryPolicy}
 
 
 def load_policy(path: Path):

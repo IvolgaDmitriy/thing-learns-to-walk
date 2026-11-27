@@ -43,15 +43,18 @@ def load_export_settings(checkpoint, cfg, agent):
     if (params / "env.yaml").is_file():
         # BaseLoader reads scalar text and never executes serialized training functions.
         saved = yaml.load((params / "env.yaml").read_text(), Loader=yaml.BaseLoader)
-        if saved["policy_variant"] != "flat" or saved["hand_side"] != "right":
-            raise ValueError("Run configuration does not describe a right-trained Flat policy")
-        twist = cfg.commands["twist"]
-        twist.limits = tuple(map(float, saved["commands"]["twist"]["limits"]))
-        twist.max_linear_speed = float(saved["commands"]["twist"]["max_linear_speed"])
-        twist.validate()
+        if saved["policy_variant"] != cfg.policy_variant or saved["hand_side"] != "right":
+            raise ValueError("Run configuration does not describe the selected right-trained policy")
+        if "twist" in cfg.commands:
+            twist = cfg.commands["twist"]
+            twist.limits = tuple(map(float, saved["commands"]["twist"]["limits"]))
+            twist.max_linear_speed = float(saved["commands"]["twist"]["max_linear_speed"])
+            twist.validate()
 
 
 def export(task, checkpoint, output, hand):
+    if task not in ("WujiHand2-Flat", "WujiHand2-GetUp"):
+        raise ValueError("Export supports Flat and GetUp")
     cfg = TASKS[task](num_envs=1, play=True)
     agent = load_rl_cfg(task)
     load_export_settings(checkpoint, cfg, agent)
@@ -84,7 +87,7 @@ def export(task, checkpoint, output, hand):
     joints = [model.joint(name) for name in JOINTS]
     drive = robot.articulation.actuators[0]
     config = {
-        "controller": "flat_velocity_v1",
+        "controller": "flat_velocity_v1" if cfg.policy_variant == "flat" else "getup_position_v1",
         "task": task,
         "hand": hand,
         "checkpoint": checkpoint.name,
@@ -96,8 +99,8 @@ def export(task, checkpoint, output, hand):
         "period_s": interface["physics_dt"] * interface["decimation"],
         "drive_period_s": interface["physics_dt"],
         "cutoff_hz": drive.cutoff_hz,
-        "command_limits": list(cfg.commands["twist"].limits),
-        "max_linear_speed": cfg.commands["twist"].max_linear_speed,
+        "command_limits": list(cfg.commands["twist"].limits) if "twist" in cfg.commands else [0.0, 0.0, 0.0],
+        "max_linear_speed": cfg.commands["twist"].max_linear_speed if "twist" in cfg.commands else 0.0,
         "nominal_rad": interface["default_joint_pos"],
         "min_rad": [float(j.range[0]) for j in joints],
         "max_rad": [float(j.range[1]) for j in joints],
@@ -144,7 +147,7 @@ def export(task, checkpoint, output, hand):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=["WujiHand2-Flat"])
+    parser.add_argument("task", choices=["WujiHand2-Flat", "WujiHand2-GetUp"])
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--hand", choices=("right", "left"), default="right")

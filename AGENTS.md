@@ -74,6 +74,13 @@ For deployment on Linux x86-64, keep the default training environment in
 `UV_PROJECT_ENVIRONMENT=.venv-deploy uv sync --locked --no-default-groups --group deploy`.
 Use `walk-export` in the training environment and `.venv-deploy/bin/walk-deploy`
 for dry runs and live execution. Keep hardware acquisition out of the dry-run path.
+Flat and GetUp exports support `--hand left` from right-trained checkpoints.
+Live left-hand execution requires a matching `--imu-config` EKF bundle. Verify
+the standalone controller with `UV_PROJECT_ENVIRONMENT=.venv-deploy uv run
+--locked --no-default-groups --group deploy walk-deploy BUNDLE/config.yaml
+--imu-config IMU/config.yaml --dry-run --steps 250`. Dry-run telemetry is mocked;
+it does not validate physical motion or timing. GetUp starts targets from measured
+joints and zero commands; Flat prepares its nominal stance. See `docs/workflows.md`.
 
 For passive left-hand IMU comparison from ROS 2 MCAP recordings, use
 `UV_PROJECT_ENVIRONMENT=.venv-imu uv sync --locked --no-default-groups --group imu`.

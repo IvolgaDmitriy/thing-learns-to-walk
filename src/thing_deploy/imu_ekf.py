@@ -218,6 +218,26 @@ def load_bundle(path):
     return bundle
 
 
+def validate_deployment_imu(bundle, policy_config, serial=None):
+    """Check the calibrated sensor boundary against a verified exported policy."""
+    calibrated = CalibratedEkf(bundle)
+    if policy_config["hand"] != bundle["hand"]:
+        raise ValueError("EKF calibration hand differs from the exported policy")
+    if bundle.get("sensor_convention") != "wuji_sdk_native":
+        raise ValueError("Deployment EKF requires native SDK sensor axes and units")
+    if serial is not None and bundle.get("device_serial") not in (None, serial):
+        raise ValueError("EKF calibration belongs to a different device serial")
+    rotation = np.asarray(policy_config["imu_to_palm"], dtype=float)
+    if rotation.shape != (3, 3) or not np.allclose(calibrated.gyro_rotation, rotation, atol=1e-6, rtol=0):
+        raise ValueError("EKF sensor mounting differs from the exported manufacturer IMU frame")
+    # Only an isotropic positive gain may accompany the fixed mounting.
+    scale = np.trace(calibrated.accel_matrix @ rotation.T) / 3
+    if scale <= 0 or not np.allclose(calibrated.accel_matrix, scale * rotation, atol=1e-6, rtol=0):
+        raise ValueError("EKF accel calibration must retain the exported manufacturer IMU frame")
+    if bundle["sample_rate_hz"] < 1 / policy_config["period_s"]:
+        raise ValueError("EKF sensor rate is below the policy rate")
+
+
 def check_recording(recording, bundle):
     if recording.metadata["clock"] != "header":
         raise ValueError("EKF tuning/replay requires header timestamps, not recorder time")

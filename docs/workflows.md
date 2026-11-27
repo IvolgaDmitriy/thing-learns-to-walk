@@ -79,7 +79,9 @@ A null value means the trial never reached it. Compare `success_fraction` with
 `inter_finger_contact_fraction_by_env` gives the fraction of physics substeps in
 which any two fingers touched in each trial.
 
-## Export and deploy Flat
+<a id="export-and-deploy-flat"></a>
+
+## Export and deploy Flat and GetUp
 
 Training and deployment share the root lockfile. The default training and
 development groups install into `.venv`. On a Linux x86-64 deployment laptop,
@@ -89,13 +91,14 @@ install the CPU runner and Wuji SDK into their own environment:
 UV_PROJECT_ENVIRONMENT=.venv-deploy uv sync --locked --no-default-groups --group deploy
 ```
 
-On the training machine, export a Flat checkpoint to a new directory. Keep
+On the training machine, export a Flat or GetUp checkpoint to a new directory. Keep
 the run's `params/` next to the checkpoint to use its resolved actor and
 command settings. A standalone checkpoint uses the task defaults and must
 pass the same interface check as playback.
 
 ```bash
 uv run --locked walk-export WujiHand2-Flat --checkpoint path/to/model.pt --output logs/deploy/flat
+uv run --locked walk-export WujiHand2-GetUp --checkpoint path/to/getup.pt --output logs/deploy/getup
 .venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml --dry-run --steps 250
 ```
 
@@ -113,37 +116,54 @@ with a real DualShock 4 and a mock hand, connect the gamepad by USB or Bluetooth
 .venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml --dry-run --joystick /dev/input/js0
 ```
 
+For a physical left hand, pass its calibrated [gravity EKF bundle](imu-ekf.md)
+with `--imu-config`. Its hand, serial (when recorded), SDK convention, sensor rate
+and manufacturer sensor-to-palm rotation must match every exported policy slot.
+The CLI checks this before acquiring the joystick or SDK. A dry run with this
+option validates the contract while continuing to use mock telemetry; it does
+not replay IMU measurements.
+
 For live control, connect the powered Wuji Hand 2 over Ethernet. The SDK
 requires firmware supporting MIT V2 (3.1.0+). Start with a stationary palm
 and commissioned physical-unit gains and effort limits. Use the serial
 number of the physical hand matching the export:
 
 ```bash
-.venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml --serial DEVICE_SN --joystick /dev/input/js0
+.venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml logs/deploy/getup/config.yaml \
+  --imu-config logs/imu/session/ekf/config.yaml --serial DEVICE_SN --joystick /dev/input/js0
 ```
 
 | Input | Effect |
 | --- | --- |
 | D-pad left / right in passive | Select the previous / next YAML supplied on the command line |
-| Hold L1 and press Triangle | Enable and approach the selected nominal pose at the joint speed limits |
+| Hold L1 and press Triangle | Flat: enable and approach nominal pose. GetUp: enable and hold the measured pose |
 | Hold R1 and press Cross in ready | Start the selected policy with fresh history and targets |
 | Left stick up / left, right stick left | Forward / left translation, counterclockwise yaw in the stance frame |
 | Circle | Disable joints and enter passive |
 | Ctrl-C | Disable joints, close SDK resources and exit |
 
-Pass multiple YAML paths for different checkpoints of the same hand. Flat is
-the first supported controller. Selection requires returning to passive, and
+Pass multiple YAML paths for checkpoints of the same hand. Selection requires returning to passive, and
 the terminal prints the active slot and state. The policy integrates one
 action every 20 ms. The 200 Hz publisher filters targets at the exported
 cutoff and bounds joint speed and position. Physical transport supplies its
 own delay. MIT V2 retains the device's gains and caps each device effort limit
 at the exported model limit. Readback is checked before enabling.
 
-The SDK reports accelerometer and gyro data in the IMU frame. The runner
-uses the exported MJCF wrist IMU rotation and a gyro/accelerometer gravity
-estimate. Verify the physical IMU mounting and stationary gravity direction
-for your hand revision with the [passive MCAP check](imu-policy-check.md) before
-commissioning. Stale telemetry, joint faults
+GetUp starts its accumulated position targets from measured joints, matching
+`RecoveryAction.reset`, and supplies zero commands regardless of joystick sticks.
+Flat starts from its nominal stance. Each start clears observation history and
+last actions. Switching between GetUp and Flat is manual; no automatic recovery
+handoff is implemented. Circle disables the hand rather than holding its stance.
+
+The left SDK path processes every IMU callback through the same calibrated EKF
+used by replay and viewing. Startup requires at least one second of stationary
+data. Gravity and unbiased omega stay in native left palm coordinates until the
+ONNX applies `HandAdapter` before its frozen normalizer. Enabling/disabling joints
+does not reinitialize the estimator during motion. The manufacturer rotation
+is fixed; the initial table pose is not forced to an ideal gravity direction.
+The existing right-hand path without an EKF bundle retains its complementary filter.
+Check your hand revision with the [passive MCAP check](imu-policy-check.md).
+Stale telemetry, timestamp/rate errors, joint faults
 or a disconnected joystick end the live loop and disable the hand.
 [Wuji Hand 2 SDK examples](https://github.com/wuji-technology/wuji-sdk/tree/v2026.11.23/examples/python/wuji_hand_2)
 and the [IMU reference](https://docs.wuji.tech/docs/en/wuji-hand/latest/sdk-reference/imu)

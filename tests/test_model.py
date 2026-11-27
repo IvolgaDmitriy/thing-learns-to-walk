@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import torch
 
+from thing_deploy.imu_calibration import model_mounting, model_rotation
 from thing_learns_to_walk.assets.wuji_hand2 import model as hand_model
 from thing_learns_to_walk.tasks.baseline.locomotion import mirror_root
 from thing_learns_to_walk.tasks.baseline.mdp import palm_alignment
@@ -77,6 +78,20 @@ def test_left_and_right_have_equal_joint_and_motor_limits():
         "dof_damping",
     ):
         np.testing.assert_array_equal(getattr(left, field), getattr(right, field))
+
+
+def test_left_imu_calibration_uses_the_exported_palm_frame():
+    spec = hand_model.load_spec("left")
+    # The relative transform must not depend on the palm pose in the world.
+    spec.body("right_palm_link").quat = np.array([0.7, 0.1, -0.2, 0.4])
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    palm = data.body("right_palm_link")
+    imu = data.site("right_wrist_imu_frame")
+    rotation = palm.xmat.reshape(3, 3)
+    np.testing.assert_allclose(model_rotation(), rotation.T @ imu.xmat.reshape(3, 3), atol=1e-12)
+    np.testing.assert_allclose(model_mounting()["position_m"], rotation.T @ (imu.xpos - palm.xpos), atol=1e-12)
 
 
 def test_mirrored_palm_down_poses_are_both_upright():

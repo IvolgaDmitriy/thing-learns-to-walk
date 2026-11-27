@@ -14,9 +14,9 @@ import pytest
 import yaml
 from test_imu_calibration import rotation, write_bag
 
-from thing_deploy.imu_calibration import AXES, G, Recording, protocol_template
+from thing_deploy.imu_calibration import AXES, G, Recording, model_rotation, protocol_template, windows
 from thing_deploy.imu_ekf import CalibratedEkf, EkfConfig, GravityEkf, replay, rotation_and_jacobian, skew
-from thing_deploy.imu_ekf_tune import tune
+from thing_deploy.imu_ekf_tune import fit_ekf_transforms, segment_metrics, tune, tuning_score
 from thing_deploy.imu_view import bag_messages, estimate_messages, sdk_messages
 
 
@@ -176,7 +176,7 @@ def trials():
         gyro.extend(w)
         previous = a[-1] / np.linalg.norm(a[-1])
     rng = np.random.default_rng(19)
-    mount = rotation("z", 0.4) @ rotation("x", -0.2)
+    mount = model_rotation()
     accel = np.array(accel) @ mount + [0.1, -0.05, 0.03] + rng.normal(0, 0.003, (len(time), 3))
     gyro = np.array(gyro) @ mount + [0.01, -0.02, 0.005] + rng.normal(0, 0.0001, (len(time), 3))
     recording = Recording(
@@ -203,6 +203,11 @@ def tuned(trials):
 def test_initial_tuning_uses_fit_data_and_checks_gravity(tuned):
     bundle, report, values = tuned
     assert bundle["frame"] == "native_left_palm"
+    assert bundle["hand"] == "left"
+    np.testing.assert_array_equal(bundle["calibration"]["gyro_rotation"], model_rotation())
+    mounting = bundle["provenance"]["calibration_diagnostics"]["mounting"]
+    assert mounting["site"] == "l_wrist_imu_frame"
+    assert mounting["body"] == "l_wrist"
     assert report["status"] == "manual_checks_passed"
     assert len(report["candidates"]) == 4
     assert report["failed_check_names"] == []
@@ -228,6 +233,93 @@ def test_interleaved_fit_and_check_is_rejected(trials):
     protocol["segments"][1]["use"] = "check"
     with pytest.raises(ValueError, match="precede"):
         tune(recording, protocol)
+
+
+def test_approximate_poses_cannot_deform_ekf_sensor_axes(trials):
+    recording, protocol = copy.deepcopy(trials)
+    segments = windows(recording, protocol)
+    for n, (segment, indices) in enumerate(segments):
+        if segment["kind"] == "static" and segment["use"] == "fit":
+            # Rotate the actual pose without changing sensor bias or gravity norm.
+            bias = np.array([0.1, -0.05, 0.03])
+            turn = rotation("xyz"[n % 3], math.radians((-1) ** n * 8))
+            recording.accel[indices] = (recording.accel[indices] - bias) @ turn.T + bias
+    am, ab, gr, _, _, diagnostics = fit_ekf_transforms(recording, segments)
+    # A nonorthogonal affine fit would corrupt gyro/accel consistency here.
+    scale = diagnostics["accel_scale"]
+    np.testing.assert_allclose(am, gr * scale, atol=1e-12)
+    np.testing.assert_allclose(gr.T @ gr, np.eye(3), atol=1e-12)
+    np.testing.assert_array_equal(gr, model_rotation())
+    np.testing.assert_allclose(ab, [0.1, -0.05, 0.03], atol=0.001)
+    assert diagnostics["accel_sphere_residual_rms_m_s2"] < 0.001
+    assert max(diagnostics["fit_pose_direction_errors_deg"]) > 3
+
+
+def test_short_stationary_margins_exclude_rotation_samples():
+    time = np.arange(401) * 0.01
+    phase = np.clip((time - 0.3) / 3.4, 0, 1) * math.pi / 2
+    gravity = np.array([rotation("x", -angle) @ [0, -1, 0] for angle in phase])
+    recording = Recording(time, -G * gravity, np.zeros_like(gravity), {})
+    values = np.zeros((len(time), 12))
+    values[:, 1:4] = gravity
+    segment = {
+        "name": "short_pause",
+        "kind": "rotation",
+        "use": "check",
+        "start_s": 0,
+        "end_s": 4,
+        "axis": "x",
+        "angle_deg": 90,
+    }
+    indices = np.arange(len(time))
+    default = segment_metrics(recording, values, [(segment, indices)], identity_bundle())[0]
+    short = segment_metrics(recording, values, [({**segment, "reference_margin_s": 0.2}, indices)], identity_bundle())[
+        0
+    ]
+    assert default["end_gravity_error_deg"] > 1
+    assert short["end_gravity_error_deg"] < 1e-6
+
+
+def test_filter_selection_does_not_compensate_manual_turn_angle_error():
+    time = np.arange(401) * 0.01
+    phase = np.clip((time - 1) / 2, 0, 1)
+    truth = np.array([rotation("z", math.radians(-110) * part) @ [0, -1, 0] for part in phase])
+    biased = np.array([rotation("z", math.radians(-90) * part) @ [0, -1, 0] for part in phase])
+    recording = Recording(time, -G * truth, np.zeros_like(truth), {})
+    segment = {
+        "name": "approximate_turn",
+        "kind": "rotation",
+        "use": "fit",
+        "start_s": 0,
+        "end_s": 4,
+        "axis": "z",
+        "angle_deg": 90,
+    }
+    rows = []
+    for gravity in (truth, biased):
+        values = np.zeros((len(time), 12))
+        values[:, 1:4] = gravity
+        rows.append(segment_metrics(recording, values, [(segment, np.arange(len(time)))], identity_bundle())[0])
+    assert rows[0]["end_gravity_error_deg"] > 19
+    assert rows[1]["end_gravity_error_deg"] < 1e-6
+    fixed = [
+        {
+            "kind": "translation",
+            "fixed_orientation": True,
+            "reference_consistent": True,
+            "available": True,
+            "gravity_error_p95_deg": 0,
+        }
+    ] * 2
+    assert tuning_score([*fixed, rows[0]], {}) < tuning_score([*fixed, rows[1]], {})
+
+
+@pytest.mark.parametrize("margin", [0, -1, 10, float("nan")])
+def test_invalid_reference_margins_are_rejected(trials, margin):
+    recording, protocol = copy.deepcopy(trials)
+    next(s for s in protocol["segments"] if s["kind"] == "rotation")["reference_margin_s"] = margin
+    with pytest.raises(ValueError, match="reference margin"):
+        windows(recording, protocol)
 
 
 @pytest.mark.parametrize("failure", ["none", "timeout", "side", "callback"])

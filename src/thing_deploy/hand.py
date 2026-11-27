@@ -1,16 +1,22 @@
 """Wuji SDK transport. Device acquisition happens only on explicit live startup."""
 
 import time
+from collections import deque
 from contextlib import ExitStack
 from threading import Lock
 
 import numpy as np
 
+from .imu_ekf import CalibratedEkf, validate_deployment_imu
 from .policy import vector
 
 
 class WujiHand:
-    def __init__(self, stack: ExitStack, policy, serial):
+    def __init__(self, stack: ExitStack, policy, serial, imu_bundle=None):
+        if imu_bundle is not None:
+            validate_deployment_imu(imu_bundle, policy.config, serial)
+        elif policy.config["hand"] == "left":
+            raise ValueError("Live left-hand deployment requires a calibrated gravity EKF")
         from wuji_sdk import JointCommand, SdkManager, WujiHand2
 
         manager = SdkManager.instance()
@@ -28,6 +34,11 @@ class WujiHand:
         self.error = None
         self.gravity = None
         self.last_imu = None
+        self.imu_filter = CalibratedEkf(imu_bundle) if imu_bundle is not None else None
+        self.filtered_imu = None
+        self.imu_origin_us = None
+        self.imu_periods = deque(maxlen=100)
+        self.previous_imu_us = None
         self.enabled = False
         hand.disable()
         for key, topic in (
@@ -37,8 +48,7 @@ class WujiHand:
         ):
 
             def receive(frame, key=key):
-                with self.lock:
-                    self.samples[key] = (time.monotonic(), frame)
+                self.receive(key, frame)
 
             sub = topic.subscribe_with_callback(receive, on_error=self.subscription_error)
             stack.callback(sub.close)
@@ -46,9 +56,38 @@ class WujiHand:
         stack.callback(self.publisher.close)
         stack.callback(self.disable)
         end = time.monotonic() + 5
-        while len(self.samples) < 3 and self.error is None and time.monotonic() < end:
+        while self.error is None and time.monotonic() < end:
+            with self.lock:
+                if len(self.samples) == 3 and (self.imu_filter is None or self.filtered_imu is not None):
+                    break
             time.sleep(0.01)
         self.read()
+
+    def receive(self, key, frame):
+        with self.lock:
+            try:
+                if key == "imu" and self.imu_filter is not None:
+                    stamp = int(frame.header.timestamp_us)
+                    if stamp <= 0:
+                        raise ValueError("IMU sensor timestamp must be positive")
+                    if self.imu_origin_us is None:
+                        self.imu_origin_us = stamp
+                    if self.previous_imu_us is not None:
+                        self.imu_periods.append((stamp - self.previous_imu_us) * 1e-6)
+                    self.previous_imu_us = stamp
+                    if len(self.imu_periods) == self.imu_periods.maxlen:
+                        rate = 1 / np.median(self.imu_periods)
+                        if not 0.8 <= rate / self.imu_filter.bundle["sample_rate_hz"] <= 1.2:
+                            raise ValueError("Live IMU rate differs from the calibrated rate by more than 20%")
+                    a, w = frame.linear_acceleration, frame.angular_velocity
+                    gravity, _, gyro = self.imu_filter.update(
+                        (stamp - self.imu_origin_us) * 1e-6, [a.x, a.y, a.z], [w.x, w.y, w.z]
+                    )
+                    if gravity is not None:
+                        self.filtered_imu = gravity.copy(), gyro.copy()
+                self.samples[key] = (time.monotonic(), frame)
+            except Exception as error:
+                self.error = error
 
     def subscription_error(self, error):
         self.error = error
@@ -56,6 +95,7 @@ class WujiHand:
     def read(self):
         with self.lock:
             samples = self.samples.copy()
+            filtered = self.filtered_imu
         now = time.monotonic()
         if self.error is not None:
             raise ConnectionError(str(self.error))
@@ -76,6 +116,10 @@ class WujiHand:
                 raise ValueError("Invalid or duplicate Wuji joint")
             positions[index] = joint.position
         positions = vector(positions, 20)
+        if self.imu_filter is not None:
+            if filtered is None:
+                raise TimeoutError("Waiting for stationary gravity EKF initialization")
+            return positions, filtered[0].copy(), filtered[1].copy()
         frame = samples["imu"][1]
         timestamp = frame.header.timestamp_us * 1e-6
         accel, gyro = (
@@ -119,7 +163,8 @@ class WujiHand:
         if not np.allclose(vector(self.hand.effort_limit().get(), 20), caps, rtol=1e-4, atol=1e-6):
             raise RuntimeError("Device effort limit readback differs")
         self.hand.enable()
-        self.gravity = self.last_imu = None
+        if self.imu_filter is None:
+            self.gravity = self.last_imu = None
         end = time.monotonic() + 1.0
         while time.monotonic() < end:
             with self.lock:
@@ -139,7 +184,8 @@ class WujiHand:
     def disable(self):
         self.hand.disable()
         self.enabled = False
-        self.gravity = self.last_imu = None
+        if self.imu_filter is None:
+            self.gravity = self.last_imu = None
 
 
 class DryHand:

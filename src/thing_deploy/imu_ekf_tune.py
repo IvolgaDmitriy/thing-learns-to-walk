@@ -9,7 +9,17 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from .imu_calibration import AXES, Recording, angle_deg, fit_transforms, read_bag, windows
+from .imu_calibration import (
+    AXES,
+    G,
+    Recording,
+    angle_deg,
+    fit_transforms,
+    model_mounting,
+    model_rotation,
+    read_bag,
+    windows,
+)
 from .imu_ekf import CalibratedEkf, EkfConfig, replay, rotation_and_jacobian, write_replay
 
 
@@ -28,6 +38,39 @@ def estimate_bias_walk(time, gyro, noise):
     difference = np.diff(blocks, axis=0)
     variance = np.maximum(0, np.mean(difference**2, axis=0) - 2 * np.diag(noise) / rate)
     return float(np.clip(np.sqrt(1.5 * variance.max()), 1e-5, 0.01))
+
+
+def fit_ekf_transforms(recording, segments):
+    """Use the manufacturer's left IMU mounting for both sensor channels.
+
+    A sphere fit uses gravity magnitude without treating hand-set pose angles as
+    exact. Manual poses and turns only diagnose the fixed model rotation.
+    Separate affine/gyro fits never replace the manufacturer's mounting.
+    """
+    _, _, turn_rotation, gyro_bias, scales = fit_transforms(recording, segments)
+    static = [(s, i) for s, i in segments if s["kind"] == "static" and s["use"] == "fit"]
+    means = np.array([recording.accel[i].mean(axis=0) for _, i in static])
+    targets = np.array([AXES[s["up_axis"]] for s, _ in static])
+    design = np.column_stack((2 * means, np.ones(len(means))))
+    sphere = np.linalg.lstsq(design, np.sum(means**2, axis=1), rcond=None)[0]
+    bias = sphere[:3]
+    radius_squared = sphere[3] + bias @ bias
+    if radius_squared <= 0 or not np.isfinite(radius_squared):
+        raise ValueError("Invalid accelerometer sphere fit")
+    radius = math.sqrt(radius_squared)
+    rotation = model_rotation()
+    diagnostics = {
+        "model": "manufacturer_rotation_isotropic_accel",
+        "mounting": model_mounting(),
+        "accel_scale": G / radius,
+        "accel_sphere_residual_rms_m_s2": float(np.sqrt(np.mean((np.linalg.norm(means - bias, axis=1) - radius) ** 2))),
+        "fit_pose_direction_errors_deg": angle_deg((means - bias) @ rotation.T, targets).tolist(),
+        "static_vs_turn_mount_difference_deg": math.degrees(
+            math.acos(np.clip((np.trace(rotation @ turn_rotation.T) - 1) / 2, -1, 1))
+        ),
+        "assumption": "Raw accel and gyro share sensor axes; manual references do not identify axis-specific gains.",
+    }
+    return rotation * (G / radius), bias, rotation, gyro_bias, scales, diagnostics
 
 
 def segment_metrics(recording, values, segments, bundle):
@@ -52,21 +95,26 @@ def segment_metrics(recording, values, segments, bundle):
             error = angle_deg(gravity, -AXES[segment["up_axis"]])
             row.update(
                 gravity_error_p95_deg=float(np.percentile(error, 95)),
+                gravity_accel_disagreement_p95_deg=float(np.percentile(angle_deg(gravity, -accel[index]), 95)),
                 gravity_jitter_deg=float(np.sqrt(np.mean(angle_deg(gravity, gravity.mean(axis=0)) ** 2))),
                 resting=segment.get("resting", False),
                 gyro_mean_rad_s=values[index, 7:10].mean(axis=0).tolist(),
                 gyro_component_p99_rad_s=float(np.percentile(abs(values[index, 7:10]), 99, axis=0).max()),
             )
         else:
-            start = index[recording.time[index] < segment["start_s"] + 1]
-            end = index[recording.time[index] > segment["end_s"] - 1]
-            if not len(start) or not len(end):
+            margin = float(segment.get("reference_margin_s", 1.0))
+            start = index[recording.time[index] < segment["start_s"] + margin]
+            end = index[recording.time[index] > segment["end_s"] - margin]
+            if len(start) < 5 or len(end) < 5:
                 raise ValueError(f"Include stationary margins in {segment['name']}")
             reference = -accel[start].mean(axis=0)
             reference /= np.linalg.norm(reference)
             if segment["kind"] == "rotation":
                 rotate, _ = rotation_and_jacobian(-AXES[f"+{segment['axis']}"] * math.radians(segment["angle_deg"]))
                 row["end_gravity_error_deg"] = float(angle_deg(gravity[-len(end) :].mean(axis=0), rotate @ reference))
+                row["end_accel_disagreement_deg"] = float(
+                    angle_deg(gravity[-len(end) :].mean(axis=0), -accel[end].mean(axis=0))
+                )
             elif segment.get("fixed_orientation", False):
                 error = angle_deg(gravity, reference)
                 # An independent gyro-only change check catches obvious tilting of
@@ -99,15 +147,11 @@ def tuning_score(rows, protocol):
     if len(fixed) < 2 or any(not row["available"] for row in rows):
         raise ValueError("Need two valid fit translations on a supported, fixed-orientation platform")
     losses = [row["gravity_error_p95_deg"] ** 2 for row in fixed]
-    losses += [
-        max(0, row["gravity_error_p95_deg"] - protocol["pose_uncertainty_deg"]) ** 2 + row["gravity_jitter_deg"] ** 2
-        for row in static
-    ]
-    losses += [
-        max(0, row["end_gravity_error_deg"] - protocol["turn_uncertainty_deg"]) ** 2
-        for row in rows
-        if row["kind"] == "rotation"
-    ]
+    losses += [row["gravity_jitter_deg"] ** 2 + row["gravity_accel_disagreement_p95_deg"] ** 2 for row in static]
+    # A manually requested 90-degree turn is not a measured angle. Stationary
+    # endpoint accel supplies gravity without rewarding a biased filter for
+    # compensating a human angle error. Nominal errors remain check diagnostics.
+    losses += [row["end_accel_disagreement_deg"] ** 2 for row in rows if row["kind"] == "rotation"]
     return float(np.mean(losses))
 
 
@@ -125,7 +169,7 @@ def tune(recording, protocol, progress=None):
     rest = initial[0][1]
     if recording.time[rest[-1]] - recording.time[rest[0]] < 30:
         raise ValueError("The first supported fit rest must last at least 30 seconds")
-    am, ab, gr, gb, scales = fit_transforms(recording, segments)
+    am, ab, gr, gb, scales, calibration_diagnostics = fit_ekf_transforms(recording, segments)
     if np.any((scales < 0.5) | (scales > 2)):
         raise ValueError("Gross gyro scale/sign mismatch: fix units or turn labels before tuning EKF")
     static_accel = (recording.accel[rest] - ab) @ am.T
@@ -151,6 +195,7 @@ def tune(recording, protocol, progress=None):
             "recording": recording.metadata,
             "protocol": protocol,
             "gyro_apparent_scale_per_fit_turn": scales.tolist(),
+            "calibration_diagnostics": calibration_diagnostics,
             "scope": "Initial manual-data tuning, not verified hardware deployment or an Allan/thermal calibration",
         },
     }

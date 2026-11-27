@@ -41,23 +41,44 @@ The new output directory contains:
 - `gravity.csv`: chosen causal filter results from the first fit-rest sample
   onward. Initial stationary bootstrap rows are NaN.
 
-The tuner estimates accelerometer affine correction and gyro mounting from fit
-poses/turns, retaining the documented gyro rad/s scale. It estimates noise
+The tuner uses the manufacturer's **left** `l_wrist_imu_frame` quaternion in
+`assets/wuji_hand2/mjcf/left.xml` for the fixed sensor-to-native-left-palm rotation.
+The walking model makes `l_wrist` the palm root, preserving this site transform.
+Both accel and gyro use that rotation; manual poses and turns never replace it.
+The bundle records the source model hash, body/site, position and quaternion.
+The site position defines the sensor lever arm; it does not translate a gravity
+or angular-velocity vector. Acceleration caused by that lever arm remains part
+of the disturbance handled by the filter.
+
+The tuner fits accelerometer bias and one isotropic gain from the gravity
+magnitude across six fit poses, retaining the documented gyro rad/s scale.
+Manual pose errors therefore cannot become axis-dependent accelerometer gains
+or incompatible sensor frames. Signed turns check gyro units and provide a
+mounting-direction diagnostic. This assumes both raw channels share sensor axes.
+The original `walk-imu analyze` affine candidate remains a diagnostic comparison,
+not the EKF calibration. The tuner estimates noise
 covariances from initial supported rest. One-second rest block means provide a
 conservative initial bias random-walk coefficient; this is a short-run estimate,
 not a complete thermal or long-term instability model.
 
 Four combinations of accelerometer disturbance noise and innovation rejection
 threshold are compared. Supported constant-orientation slides constrain false
-tilt during translation; static jitter and rotation endpoint errors also enter
-scoring. Only the **fit prefix** enters candidate selection. Check sensor samples
-are processed after parameter selection. The fixed-orientation reference uses
-the first one-second stationary margin, so annotate those pauses accurately.
+tilt during translation; static jitter and disagreement with stationary accel
+(including rotation endpoint pauses) also enter scoring. Approximate cardinal
+poses and requested turn angles remain diagnostics; candidate selection does
+not reward filter bias that compensates a manually mis-set angle.
+Only the **fit prefix** enters candidate selection. Check sensor samples
+are processed after parameter selection. References use the first and last
+one-second stationary margins, so annotate those pauses accurately. If an actual
+pause is shorter, set `reference_margin_s` on that motion window (at least 0.1 s,
+with at least five samples per margin). Both margins must contain only stationary
+data; a shorter margin does not compensate for a missing pause.
 
 `manual_checks_passed` means the declared manual references were respected.
 `needs_investigation` means held-out checks failed. `inconclusive` means independent
 coverage or usable constant-orientation references were missing. The configuration
-is written with this status for inspection; it is not installed into `walk-deploy`.
+is written with this status for inspection; it is not installed into `walk-deploy`
+automatically. Pass it explicitly with `--imu-config` as described below.
 Passing is not certification of walking performance or sub-degree accuracy.
 
 ## Replay
@@ -85,6 +106,26 @@ Replay with the viewer, or save a static result without opening a GUI:
 Replay is paced at real time; `--speed 2` changes display speed without changing
 sensor-time integration. Headless replay runs without wall-clock delays. Outputs
 must be new paths.
+
+## Use the same EKF in deployment
+
+The physical left-hand deployment path requires the calibrated bundle:
+
+```bash
+.venv-deploy/bin/walk-deploy logs/deploy/left/config.yaml \
+  --imu-config logs/imu/session/ekf/config.yaml --serial DEVICE_SN
+```
+
+The runner validates the calibration against the exported policy before SDK
+acquisition. Gyro mounting must equal the exported manufacturer rotation, and
+accel may add only a positive isotropic gain in that same frame. Hand, native SDK
+convention, optional serial and sensor rate are checked. Every incoming IMU packet
+enters the EKF, independently of the 200 Hz command loop. Startup waits for its
+stationary initialization; joint enable/disable does not reset the gravity state.
+The result stays in native left palm coordinates until the ONNX actor boundary.
+
+`--dry-run --imu-config PATH` validates this contract using mock telemetry. It
+does not replay the bag or establish hardware timing or motor behavior.
 
 ## Live visualization through wuji-sdk
 

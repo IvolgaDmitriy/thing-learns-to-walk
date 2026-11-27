@@ -16,10 +16,11 @@ pytestmark = pytest.mark.gpu
 
 
 @pytest.mark.parametrize(
-    ("name", "actor_size", "critic_size"), [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295)]
+    ("name", "actor_size", "critic_size"),
+    [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295), ("Dance", 596, 367)],
 )
 @pytest.mark.parametrize("hand", ["right", "left"])
-def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tmp_path):
+def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tmp_path, request):
     if not torch.cuda.is_available():
         pytest.skip("Torch CUDA unavailable")
     wp.init()
@@ -27,6 +28,9 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
         pytest.skip("Warp CUDA unavailable")
     task = f"WujiHand2-{name}"
     right_cfg = load_env_cfg(task, play=True)
+    if "motion" in right_cfg.commands:
+        right_cfg.commands["motion"].motion_file = str(request.getfixturevalue("dance_motion_file"))
+        right_cfg.commands["motion"].debug_vis = False
     right_cfg.scene.num_envs = 4
     if "twist" in right_cfg.commands:
         right_cfg.commands["twist"].debug_vis = False

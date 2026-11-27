@@ -46,19 +46,26 @@ def dance_env_cfg(num_envs=2048, play=False):
     )
     action = cfg.actions["joint_pos"]
     cfg.actions["joint_pos"] = DancePositionActionCfg(
-        entity_name=action.entity_name, actuator_names=action.actuator_names,
-        scale=action.scale, use_default_offset=action.use_default_offset,
+        entity_name=action.entity_name,
+        actuator_names=action.actuator_names,
+        scale=action.scale,
+        use_default_offset=action.use_default_offset,
     )
     cfg.commands = {
         "motion": DanceMotionCommandCfg(
-            entity_name="robot", motion_file=DEFAULT_MOTION_FILE,
-            anchor_body_name="right_palm_link", body_names=TRACKED_BODIES,
-            resampling_time_range=(1e9, 1e9), debug_vis=play,
+            entity_name="robot",
+            motion_file=DEFAULT_MOTION_FILE,
+            anchor_body_name="right_palm_link",
+            body_names=TRACKED_BODIES,
+            resampling_time_range=(1e9, 1e9),
+            debug_vis=play,
             sampling_mode="start" if play else "adaptive",
             pose_range={} if play else {"x": (-0.001, 0.001), "y": (-0.001, 0.001), "z": (0, 0.001)},
             velocity_range={} if play else {"x": (-0.01, 0.01), "y": (-0.01, 0.01)},
             joint_position_range=(0, 0) if play else (-0.005, 0.005),
-            adaptive_kernel_size=3, adaptive_uniform_ratio=0.1, adaptive_alpha=0.001,
+            adaptive_kernel_size=3,
+            adaptive_uniform_ratio=0.1,
+            adaptive_alpha=0.001,
         )
     }
     actor = {
@@ -91,21 +98,39 @@ def dance_env_cfg(num_envs=2048, play=False):
     cfg.scene.sensors += (
         ContactSensorCfg(
             name="dance_contact",
-            primary=ContactMatch(mode="subtree", entity="robot", pattern=tuple(f"right_finger{f}_link4" for f in range(1, 6))),
+            primary=ContactMatch(
+                mode="subtree", entity="robot", pattern=tuple(f"right_finger{f}_link4" for f in range(1, 6))
+            ),
             secondary=ContactMatch(mode="geom", pattern="table"),
-            fields=("found", "force", "pos"), reduce="maxforce", num_slots=1,
+            fields=("found", "force", "pos"),
+            reduce="maxforce",
+            num_slots=1,
         ),
         *finger_pair_sensors(cfg.decimation),
     )
-    regularization = {name: cfg.rewards[name] for name in ("action_rate", "torque", "joint_acceleration", "undesired_contact")}
+    regularization = {
+        name: cfg.rewards[name] for name in ("action_rate", "torque", "joint_acceleration", "undesired_contact")
+    }
     command = {"command_name": "motion"}
     cfg.rewards = {
-        "anchor_position": RewardTermCfg(func=tracking.motion_global_anchor_position_error_exp, weight=1.0, params={**command, "std": 0.015}),
-        "anchor_orientation": RewardTermCfg(func=tracking.motion_global_anchor_orientation_error_exp, weight=1.0, params={**command, "std": 0.20}),
-        "body_position": RewardTermCfg(func=tracking.motion_relative_body_position_error_exp, weight=1.0, params={**command, "std": 0.012}),
-        "body_orientation": RewardTermCfg(func=tracking.motion_relative_body_orientation_error_exp, weight=0.5, params={**command, "std": 0.35}),
-        "body_linear_velocity": RewardTermCfg(func=tracking.motion_global_body_linear_velocity_error_exp, weight=0.2, params={**command, "std": 0.10}),
-        "body_angular_velocity": RewardTermCfg(func=tracking.motion_global_body_angular_velocity_error_exp, weight=0.2, params={**command, "std": 1.0}),
+        "anchor_position": RewardTermCfg(
+            func=tracking.motion_global_anchor_position_error_exp, weight=1.0, params={**command, "std": 0.015}
+        ),
+        "anchor_orientation": RewardTermCfg(
+            func=tracking.motion_global_anchor_orientation_error_exp, weight=1.0, params={**command, "std": 0.20}
+        ),
+        "body_position": RewardTermCfg(
+            func=tracking.motion_relative_body_position_error_exp, weight=1.0, params={**command, "std": 0.012}
+        ),
+        "body_orientation": RewardTermCfg(
+            func=tracking.motion_relative_body_orientation_error_exp, weight=0.5, params={**command, "std": 0.35}
+        ),
+        "body_linear_velocity": RewardTermCfg(
+            func=tracking.motion_global_body_linear_velocity_error_exp, weight=0.2, params={**command, "std": 0.10}
+        ),
+        "body_angular_velocity": RewardTermCfg(
+            func=tracking.motion_global_body_angular_velocity_error_exp, weight=0.2, params={**command, "std": 1.0}
+        ),
         "joint_position": RewardTermCfg(func=mdp.track_joints, weight=2.0, params={"std": 0.25}),
         "joint_velocity": RewardTermCfg(func=mdp.track_joints, weight=0.3, params={"std": 1.5, "velocity": True}),
         "fingertips": RewardTermCfg(func=mdp.track_tips, weight=2.0, params={"std": 0.012}),

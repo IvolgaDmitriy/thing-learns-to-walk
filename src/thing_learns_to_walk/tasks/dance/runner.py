@@ -23,7 +23,8 @@ class DanceOnPolicyRunner(HandOnPolicyRunner):
             if sidecar.is_file() and sidecar.resolve() != destination_sidecar.resolve():
                 shutil.copy2(sidecar, destination_sidecar)
             self.provenance["motion_reference"] = {
-                "file": "motion/reference.npz", "sha256": file_sha256(destination),
+                "file": "motion/reference.npz",
+                "sha256": file_sha256(destination),
                 "registry_name": registry_name,
             }
             self._write_provenance()

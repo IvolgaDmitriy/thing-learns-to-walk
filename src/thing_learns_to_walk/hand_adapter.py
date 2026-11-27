@@ -12,12 +12,28 @@ HandSide = Literal["right", "left"]
 ACTOR_TERMS = ("joint_pos", "gravity", "angular_velocity", "last_action", "command")
 TERM_SIGNS = ((1,) * 20, (1, -1, 1), (-1, 1, -1), (1,) * 20, (1, -1, -1))
 DANCE_ACTOR_TERMS = (
-    "joint_pos", "joint_vel", "gravity", "angular_velocity", "last_action", "action_target",
-    "motion", "anchor_position", "anchor_orientation", "tip_positions",
+    "joint_pos",
+    "joint_vel",
+    "gravity",
+    "angular_velocity",
+    "last_action",
+    "action_target",
+    "motion",
+    "anchor_position",
+    "anchor_orientation",
+    "tip_positions",
 )
 DANCE_TERM_SIGNS = (
-    (1,) * 20, (1,) * 20, (1, -1, 1), (-1, 1, -1), (1,) * 20, (1,) * 20,
-    (1,) * 42, (1, -1, 1), (-1, 1, -1), (1, -1, 1) * 5,
+    (1,) * 20,
+    (1,) * 20,
+    (1, -1, 1),
+    (-1, 1, -1),
+    (1,) * 20,
+    (1,) * 20,
+    (1,) * 42,
+    (1, -1, 1),
+    (-1, 1, -1),
+    (1, -1, 1) * 5,
 )
 
 

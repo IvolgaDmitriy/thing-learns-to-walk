@@ -4,7 +4,8 @@ For procedural motion generation without training, see
 [kinematic dance references](dance.md).
 The experimental [Dance tracking task](dance.md#experimental-physical-tracking-task)
 uses the same training/playback launchers with a motion reference; its validation
-and training are pending.
+includes CPU/CUDA physics and inference, while policy learning remains a separate
+step.
 
 ## Install and train
 
@@ -38,6 +39,9 @@ Open the Viser viewer on port 8080. The joysticks hold the last command after
 release. Center both to stop. Forward ports 8080 and 8081 for remote playback.
 Use `--hand left` to run the right-trained policy on the simulated left hand.
 Add `--heading-hold` for external yaw correction during translation.
+Viser requires permission to bind a local listening socket. If that is denied,
+playback reports the error before starting the viewer; use `--viewer none` with
+`--steps` for a finite headless rollout in a restricted environment.
 
 For a six-second headless recording at a commanded forward speed of 0.04 m/s:
 

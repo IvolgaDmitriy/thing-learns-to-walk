@@ -80,6 +80,9 @@ command. Loading arrays in `MotionLoader` alone establishes data-format
 compatibility only. The Dance loader additionally requires matching side,
 timestep, joint/body names and ordering, joint limits, normalized wxyz
 quaternions, finite arrays, three fixed support fingers and a closed-loop seam.
+It also checks joint velocities against the frame spacing and samples native
+forward kinematics to catch geometry, frame, quaternion-convention and unit
+mismatches before using a clip.
 The model uses the native hand without Baseline's additional 80 g dorsal payload;
 adding that payload changes the body list and mass properties.
 
@@ -113,11 +116,13 @@ a policy, verify hardware tracking, or produce a hardware command stream.
 
 ## Experimental physical tracking task
 
-`WujiHand2-Dance` is an unvalidated implementation of a BeyondMimic-style task,
+`WujiHand2-Dance` is an experimental implementation of a BeyondMimic-style task,
 using mjlab 1.6's existing motion command, adaptive failure sampling, ghost
 reference visualization, managers and PPO runner. It is a hand-specific recipe,
-not a reproduction of the humanoid BeyondMimic protocol. CPU/GPU validation and
-training results are pending.
+not a reproduction of the humanoid BeyondMimic protocol. CPU and CUDA integration
+checks cover reference loading, physical rollouts, checkpoint/inference round
+trips and both hands. Policy learning, dance quality and hardware performance
+have not been validated.
 
 The prepared reference is `logs/motions/wuji_hand2_dance_stage2.npz`, copied from
 the generated stage-2 loop; its source report is alongside it as
@@ -130,8 +135,9 @@ cp logs/dance/stage2/reference.npz logs/motions/wuji_hand2_dance_stage2.npz
 cp logs/dance/stage2/report.json logs/motions/wuji_hand2_dance_stage2.source.json
 ```
 
-The intended training and playback entry points are shown below. These task
-commands have not been run or validated:
+The training CLI/configuration is checked without starting PPO. Playback is
+checked with untrained native checkpoints; this does not establish dance quality.
+The entry points are:
 
 ```bash
 uv run --locked walk-train WujiHand2-Dance \
@@ -140,6 +146,15 @@ uv run --locked walk-train WujiHand2-Dance \
 uv run --locked walk-play WujiHand2-Dance --checkpoint path/to/model.pt
 uv run --locked walk-play WujiHand2-Dance --checkpoint path/to/model.pt --hand left
 ```
+
+For a short CPU smoke run without a checkpoint or policy updates:
+
+```bash
+uv run --locked walk-play WujiHand2-Dance --agent zero --viewer none --steps 35 --device cpu
+```
+
+A zero policy holds the reset target while the reference advances. This checks
+execution and finite observations/rewards, not successful imitation.
 
 Playback selects `motion/reference.npz` archived beside the checkpoint when
 available. `--motion-file PATH` overrides that selection; the file must match the

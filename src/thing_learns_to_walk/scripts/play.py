@@ -15,7 +15,7 @@ from mjlab.viewer import NativeMujocoViewer
 from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
 from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.tasks.flat.actor import configure_checkpoint_actor
-from thing_learns_to_walk.viewer.viewer import HandVelocityViewer
+from thing_learns_to_walk.viewer.viewer import HandVelocityViewer, check_viser_listener
 
 
 def main():
@@ -45,6 +45,11 @@ def main():
         parser.error("--viewer none requires --steps")
     if args.num_envs < 1:
         parser.error("--num-envs must be positive")
+    if args.viewer == "viser":
+        try:
+            check_viser_listener(args.viser_host)
+        except RuntimeError as exc:
+            parser.error(str(exc))
     configure_torch_backends()
     torch.manual_seed(args.seed)
     right_cfg = TASKS[args.task](num_envs=args.num_envs, play=True)

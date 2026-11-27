@@ -1,7 +1,8 @@
 # Locomotion tasks
 
 The experimental `WujiHand2-Dance` task tracks the procedural dance reference.
-It has not yet been validated on CPU or GPU; see
+CPU/CUDA integration is checked; policy learning and dance quality remain
+unvalidated. See
 [dance generation and physical tracking](dance.md#experimental-physical-tracking-task).
 
 The walking tasks train the right WujiHand 2 to follow a planar velocity and yaw command.

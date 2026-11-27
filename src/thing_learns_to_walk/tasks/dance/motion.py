@@ -29,8 +29,18 @@ def read_reference(path, joint_names, body_names, joint_limits, step_dt):
         )
     with np.load(path, allow_pickle=False) as archive:
         required = {
-            "schema_version", "hand_side", "fps", "time_s", "joint_names", "body_names", "joint_limits",
-            *JOINT_FIELDS, *BODY_FIELDS, "tip_pos_w", "support_mask", "support_finger_indices",
+            "schema_version",
+            "hand_side",
+            "fps",
+            "time_s",
+            "joint_names",
+            "body_names",
+            "joint_limits",
+            *JOINT_FIELDS,
+            *BODY_FIELDS,
+            "tip_pos_w",
+            "support_mask",
+            "support_finger_indices",
         }
         missing = sorted(required - set(archive.files))
         if missing:
@@ -47,16 +57,22 @@ def read_reference(path, joint_names, body_names, joint_limits, step_dt):
         if not np.isfinite(fps) or not np.isclose(fps * step_dt, 1.0, atol=1e-6, rtol=0):
             raise ValueError("Dance reference FPS must match the policy timestep; implicit resampling is disabled")
         times = archive["time_s"]
+        if times.ndim != 1:
+            raise ValueError("Dance reference timestamps must be a one-dimensional array")
         frames = len(times)
         if frames < 3 or not np.isfinite(times).all() or not np.allclose(np.diff(times), step_dt, atol=1e-7, rtol=0):
             raise ValueError("Dance reference needs at least three uniformly spaced finite timestamps")
         if not np.isclose(times[0], 0):
             raise ValueError("Dance reference timestamps must start at zero")
         shapes = {
-            "joint_pos": (frames, len(joint_names)), "joint_vel": (frames, len(joint_names)),
-            "body_pos_w": (frames, len(body_names), 3), "body_quat_w": (frames, len(body_names), 4),
-            "body_lin_vel_w": (frames, len(body_names), 3), "body_ang_vel_w": (frames, len(body_names), 3),
-            "tip_pos_w": (frames, 5, 3), "support_mask": (frames, 5),
+            "joint_pos": (frames, len(joint_names)),
+            "joint_vel": (frames, len(joint_names)),
+            "body_pos_w": (frames, len(body_names), 3),
+            "body_quat_w": (frames, len(body_names), 4),
+            "body_lin_vel_w": (frames, len(body_names), 3),
+            "body_ang_vel_w": (frames, len(body_names), 3),
+            "tip_pos_w": (frames, 5, 3),
+            "support_mask": (frames, 5),
         }
         arrays = {}
         for name, shape in shapes.items():
@@ -80,9 +96,37 @@ def read_reference(path, joint_names, body_names, joint_limits, step_dt):
         orientation_dot = np.abs((arrays["body_quat_w"][0] * arrays["body_quat_w"][-1]).sum(-1))
         if not np.allclose(orientation_dot, 1, atol=1e-5, rtol=0):
             raise ValueError("Dance reference body orientations do not close at the loop seam")
+        joints = arrays["joint_pos"][:-1]
+        expected_velocity = (np.roll(joints, -1, axis=0) - np.roll(joints, 1, axis=0)) / (2 * step_dt)
+        if not np.allclose(arrays["joint_vel"][:-1], expected_velocity, atol=2e-3, rtol=1e-3):
+            raise ValueError("Dance joint velocities disagree with the reference angles and timestep")
     # The generator includes a duplicate endpoint. Drop it so wrapping does not
     # dwell for an extra policy step and the reference period stays exactly 24 s.
     return {name: value[:-1].copy() for name, value in arrays.items()}
+
+
+def validate_reference_kinematics(arrays, robot, model):
+    """Check sampled poses against the actual compiled model, not names alone."""
+    data = mujoco.MjData(model)
+    indexing = robot.indexing
+    free = indexing.free_joint_q_adr.cpu().numpy()
+    joints = indexing.joint_q_adr.cpu().numpy()
+    bodies = indexing.body_ids.cpu().numpy()
+    tip_local = robot.find_sites(tuple(f"right_finger{f}_tip" for f in range(1, 6)), preserve_order=True)[0]
+    tips = indexing.site_ids[tip_local].cpu().numpy()
+    for frame in np.unique(np.linspace(0, len(arrays["joint_pos"]) - 1, 9, dtype=int)):
+        data.qpos[free[:3]] = arrays["body_pos_w"][frame, 0]
+        data.qpos[free[3:]] = arrays["body_quat_w"][frame, 0]
+        data.qpos[joints] = arrays["joint_pos"][frame]
+        mujoco.mj_kinematics(model, data)
+        positions_match = np.allclose(data.xpos[bodies], arrays["body_pos_w"][frame], atol=2e-5, rtol=0)
+        tips_match = np.allclose(data.site_xpos[tips], arrays["tip_pos_w"][frame], atol=2e-5, rtol=0)
+        orientation_dot = np.abs((data.xquat[bodies] * arrays["body_quat_w"][frame]).sum(-1))
+        if not positions_match or not tips_match or not np.allclose(orientation_dot, 1, atol=1e-6, rtol=0):
+            raise ValueError(
+                f"Dance reference kinematics differ from the robot at frame {frame}; "
+                "check model geometry, body frames, units and wxyz quaternion convention"
+            )
 
 
 def mirror_reference(arrays, step_dt):

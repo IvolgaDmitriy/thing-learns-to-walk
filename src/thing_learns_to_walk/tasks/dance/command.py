@@ -8,20 +8,24 @@ import torch
 from mjlab.tasks.tracking.mdp.commands import MotionCommand, MotionCommandCfg
 from mjlab.utils.lab_api.math import quat_apply_inverse
 
-from .motion import BODY_FIELDS, JOINT_FIELDS, mirror_reference, read_reference
+from .motion import BODY_FIELDS, JOINT_FIELDS, mirror_reference, read_reference, validate_reference_kinematics
 
 
 class DanceMotionCommand(MotionCommand):
     def __init__(self, cfg, env):
         robot = env.scene[cfg.entity_name]
         arrays = read_reference(
-            cfg.motion_file, robot.joint_names, robot.body_names,
-            robot.data.joint_pos_limits[0].detach().cpu().numpy(), env.step_dt,
+            cfg.motion_file,
+            robot.joint_names,
+            robot.body_names,
+            robot.data.joint_pos_limits[0].detach().cpu().numpy(),
+            env.step_dt,
         )
         if cfg.anchor_body_name != "right_palm_link" or cfg.body_names[0] != cfg.anchor_body_name:
             raise ValueError("Dance tracking requires the palm as the first tracked body and reset anchor")
         if env.cfg.hand_side == "left":
             arrays = mirror_reference(arrays, env.step_dt)
+        validate_reference_kinematics(arrays, robot, env.sim.mj_model)
         # Reuse mjlab's ghost/scrubber, adaptive sampling, metrics and reset path.
         # The native loader is replaced by the validated arrays below so its
         # duplicate endpoint and the optional physical left conversion agree.
@@ -36,7 +40,9 @@ class DanceMotionCommand(MotionCommand):
         self.tip_reference = torch.as_tensor(arrays["tip_pos_w"], dtype=torch.float32, device=self.device)
         self.support_reference = torch.as_tensor(arrays["support_mask"], dtype=torch.bool, device=self.device)
         self.tip_ids = robot.find_sites(tuple(f"right_finger{f}_tip" for f in range(1, 6)), preserve_order=True)[0]
-        self.distal_ids = robot.find_bodies(tuple(f"right_finger{f}_link4" for f in range(1, 6)), preserve_order=True)[0]
+        self.distal_ids = robot.find_bodies(tuple(f"right_finger{f}_link4" for f in range(1, 6)), preserve_order=True)[
+            0
+        ]
         self._advance = torch.zeros(env.num_envs, dtype=torch.bool, device=self.device)
 
     @property

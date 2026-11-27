@@ -31,7 +31,9 @@ def target_tips(env):
 
 def drive_state(env):
     robot = env.scene["robot"]
-    return robot.data.data.ctrl[:, robot.indexing.ctrl_ids] - robot.data.default_joint_pos
+    # ctrl still contains the pre-reset value until the next physics substep.
+    # The reference reset has already seeded the actual filter state.
+    return robot.actuators[0].filtered - robot.data.default_joint_pos
 
 
 def contact_state(env):

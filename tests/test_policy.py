@@ -8,10 +8,17 @@ import numpy as np
 import pytest
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
+from thing_learns_to_walk.hand_adapter import DANCE_ACTOR_TERMS
 from thing_learns_to_walk.playback import play_env_cfg
 from thing_learns_to_walk.policy import checkpoint_interface, file_sha256, policy_interface, validate_interface
 from thing_learns_to_walk.tasks import TASKS
 from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
+
+
+def configure_motion(cfg, path):
+    if "motion" in cfg.commands:
+        cfg.commands["motion"].motion_file = str(path)
+    return cfg
 
 
 def test_supported_tasks_are_registered():
@@ -19,11 +26,12 @@ def test_supported_tasks_are_registered():
         "WujiHand2-Baseline",
         "WujiHand2-Flat",
         "WujiHand2-GetUp",
+        "WujiHand2-Dance",
     }
 
 
-def test_flat_reset_preload_is_an_explicit_policy_compatibility_boundary():
-    interfaces = {name: policy_interface(load_env_cfg(name)) for name in TASKS}
+def test_flat_reset_preload_is_an_explicit_policy_compatibility_boundary(dance_motion_file):
+    interfaces = {name: policy_interface(configure_motion(load_env_cfg(name), dance_motion_file)) for name in TASKS}
     flat = interfaces["WujiHand2-Flat"]
     with pytest.raises(ValueError, match="actuators"):
         validate_interface(flat, interfaces["WujiHand2-Baseline"])
@@ -33,10 +41,18 @@ def test_flat_reset_preload_is_an_explicit_policy_compatibility_boundary():
 
 
 @pytest.mark.parametrize("task", TASKS)
-def test_training_and_play_share_policy_interface(task):
-    train = load_env_cfg(task)
-    play = load_env_cfg(task, play=True)
+def test_training_and_play_share_policy_interface(task, dance_motion_file):
+    train = configure_motion(load_env_cfg(task), dance_motion_file)
+    play = configure_motion(load_env_cfg(task, play=True), dance_motion_file)
     validate_interface(policy_interface(train), policy_interface(play))
+    if task == "WujiHand2-Dance":
+        assert tuple(train.observations["actor"].terms) == DANCE_ACTOR_TERMS
+        assert train.observations["actor"].history_length == 4
+        assert train.commands["motion"].sampling_mode == "adaptive"
+        assert play.commands["motion"].sampling_mode == "start"
+        assert train.sim.mujoco.timestep * train.decimation == 0.02
+        assert play.episode_length_s > 1e8
+        return
     expected = ["joint_pos", "gravity", "angular_velocity", "last_action", "command"]
     if task != "WujiHand2-GetUp":
         assert train.commands["twist"].max_linear_speed >= 0.16
@@ -48,10 +64,10 @@ def test_training_and_play_share_policy_interface(task):
 
 
 @pytest.mark.parametrize("task", TASKS)
-def test_task_factories_train_only_right_and_playback_selects_physical_hand(task):
+def test_task_factories_train_only_right_and_playback_selects_physical_hand(task, dance_motion_file):
     with pytest.raises(TypeError, match="hand_side"):
         TASKS[task](num_envs=1, hand_side="left")
-    right = TASKS[task](num_envs=1, play=True)
+    right = configure_motion(TASKS[task](num_envs=1, play=True), dance_motion_file)
     before = policy_interface(right)
     left = play_env_cfg(right, "left")
     assert right.hand_side == "right" and left.hand_side == "left"

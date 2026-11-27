@@ -72,9 +72,9 @@ class HandPlaybackRunner(HandOnPolicyRunner):
 
     def get_inference_policy(self, device=None):
         actor = super().get_inference_policy(device=device)
-        adapter = HandAdapter(
-            self.env.unwrapped.cfg.hand_side, self.actor_history_length, self.actor_profile
-        ).to(device or self.device)
+        adapter = HandAdapter(self.env.unwrapped.cfg.hand_side, self.actor_history_length, self.actor_profile).to(
+            device or self.device
+        )
         frozen = AdaptedHandPolicy(actor.as_jit(), adapter)
 
         def policy(observations):

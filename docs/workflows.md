@@ -2,6 +2,9 @@
 
 For procedural motion generation without training, see
 [kinematic dance references](dance.md).
+The experimental [Dance tracking task](dance.md#experimental-physical-tracking-task)
+uses the same training/playback launchers with a motion reference; its validation
+and training are pending.
 
 ## Install and train
 

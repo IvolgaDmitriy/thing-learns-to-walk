@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--viser-port", type=int, default=8080)
     parser.add_argument("--joystick-port", type=int)
     parser.add_argument("--video", type=Path, help="Output directory for a rollout video")
+    parser.add_argument("--motion-file", type=Path, help="Dance reference; defaults to the checkpoint's archived clip")
     args = parser.parse_args()
     if args.agent == "trained" and (args.checkpoint is None or not args.checkpoint.is_file()):
         parser.error("--checkpoint must name an existing checkpoint for --agent trained")
@@ -48,12 +49,22 @@ def main():
     torch.manual_seed(args.seed)
     right_cfg = TASKS[args.task](num_envs=args.num_envs, play=True)
     right_cfg.seed = args.seed
+    motion_cfg = right_cfg.commands.get("motion")
+    if args.motion_file is not None and motion_cfg is None:
+        parser.error("--motion-file applies only to motion-tracking tasks")
+    if motion_cfg is not None:
+        archived = args.checkpoint.parent / "motion/reference.npz" if args.checkpoint is not None else None
+        if args.motion_file is not None:
+            motion_cfg.motion_file = str(args.motion_file)
+        elif archived is not None and archived.is_file():
+            motion_cfg.motion_file = str(archived)
+        motion_cfg.debug_vis = args.viewer != "none"
     twist = right_cfg.commands.get("twist")
     if twist is not None:
         twist.heading_hold = args.heading_hold
         twist.debug_vis = args.viewer != "none"
     elif any(args.command) or args.heading_hold or args.joystick_port is not None:
-        parser.error(f"{args.task} uses autonomous recovery without velocity commands")
+        parser.error(f"{args.task} does not accept velocity or joystick commands")
     agent = load_rl_cfg(args.task)
     if args.agent == "trained":
         configure_checkpoint_actor(right_cfg, agent, args.checkpoint)

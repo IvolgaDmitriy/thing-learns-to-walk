@@ -87,6 +87,11 @@ def main():
     if not 0 <= args.randomization_level <= 1:
         parser.error("--randomization-level must be in [0, 1]")
     cfg = load_env_cfg(args.task, play=args.randomization_level == 0)
+    if "motion" in cfg.commands:
+        parser.error(
+            "walk-evaluate currently covers locomotion and recovery only. "
+            "Dance tracking exposes training metrics and walk-play playback; its evaluation protocol is not implemented."
+        )
     agent = load_rl_cfg(args.task)
     configure_checkpoint_actor(cfg, agent, args.checkpoint)
     cfg.scene.num_envs = n

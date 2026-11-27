@@ -1,5 +1,9 @@
 # Locomotion tasks
 
+The experimental `WujiHand2-Dance` task tracks the procedural dance reference.
+It has not yet been validated on CPU or GPU; see
+[dance generation and physical tracking](dance.md#experimental-physical-tracking-task).
+
 The walking tasks train the right WujiHand 2 to follow a planar velocity and yaw command.
 Baseline implements the crawling protocol from *Fingers as Legs* in MuJoCo.
 The 80 g dorsal payload, palm mass variation and IMU noise are modeled in this
@@ -56,7 +60,7 @@ fingertips, no palm contact and low palm and joint speeds.
 
 ## Training schedule
 
-All three tasks run 13,000 PPO updates from scratch, with 24 policy steps per update.
+Baseline, Flat and GetUp run 13,000 PPO updates from scratch, with 24 policy steps per update.
 Mild IMU noise and bias apply throughout. At update 8000, training enables
 physical randomization at episode reset, including friction, drive gains, effort
 limits, palm mass and center of mass. Playback uses nominal dynamics.

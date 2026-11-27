@@ -75,10 +75,11 @@ self-contact distances and COM projection margin. The final frame repeats the
 initial pose, and velocities use periodic central differences.
 
 This is a motion-reference format, separate from the walking checkpoint/policy
-interface. There is no registered dance training task. Loading the arrays in
-`MotionLoader` establishes data-format compatibility only; it does not establish
-compatibility with an arbitrary training configuration or checkpoint. A consumer
-must match side, timestep, joint/body names and ordering, model geometry and units.
+interface. `WujiHand2-Dance` consumes it through a named, validated tracking
+command. Loading arrays in `MotionLoader` alone establishes data-format
+compatibility only. The Dance loader additionally requires matching side,
+timestep, joint/body names and ordering, joint limits, normalized wxyz
+quaternions, finite arrays, three fixed support fingers and a closed-loop seam.
 The model uses the native hand without Baseline's additional 80 g dorsal payload;
 adding that payload changes the body list and mass properties.
 
@@ -109,3 +110,68 @@ response and dynamic stability still need
 separate validation before using a reference for physical imitation learning.
 Changing duration changes velocities and accelerations. This tool does not train
 a policy, verify hardware tracking, or produce a hardware command stream.
+
+## Experimental physical tracking task
+
+`WujiHand2-Dance` is an unvalidated implementation of a BeyondMimic-style task,
+using mjlab 1.6's existing motion command, adaptive failure sampling, ghost
+reference visualization, managers and PPO runner. It is a hand-specific recipe,
+not a reproduction of the humanoid BeyondMimic protocol. CPU/GPU validation and
+training results are pending.
+
+The prepared reference is `logs/motions/wuji_hand2_dance_stage2.npz`, copied from
+the generated stage-2 loop; its source report is alongside it as
+`wuji_hand2_dance_stage2.source.json`. These generated files are gitignored.
+To prepare it again after generating stage 2:
+
+```bash
+mkdir -p logs/motions
+cp logs/dance/stage2/reference.npz logs/motions/wuji_hand2_dance_stage2.npz
+cp logs/dance/stage2/report.json logs/motions/wuji_hand2_dance_stage2.source.json
+```
+
+The intended training and playback entry points are shown below. These task
+commands have not been run or validated:
+
+```bash
+uv run --locked walk-train WujiHand2-Dance \
+  --env.commands.motion.motion-file logs/motions/wuji_hand2_dance_stage2.npz
+
+uv run --locked walk-play WujiHand2-Dance --checkpoint path/to/model.pt
+uv run --locked walk-play WujiHand2-Dance --checkpoint path/to/model.pt --hand left
+```
+
+Playback selects `motion/reference.npz` archived beside the checkpoint when
+available. `--motion-file PATH` overrides that selection; the file must match the
+checkpoint's reference SHA-256. The Viser viewer exposes the native reference
+ghost and paused motion scrubber; there are no velocity joysticks for this task.
+`walk-evaluate` currently rejects Dance because its locomotion/recovery protocol
+does not describe motion tracking.
+
+The task is built from a fresh Baseline configuration, then replaces its
+locomotion command, rewards, observations and terminations. It uses the native
+hand without the extra dorsal payload, the same 200 Hz physics / 50 Hz policy
+timing, hard joint/effort limits, bounded accumulated actions, drive filtering
+and delay. Physical domain randomization is off in this initial recipe; actor
+observation noise and small reference-reset perturbations apply in training.
+
+Training samples reference phases adaptively from failure statistics. Playback
+starts at frame zero. The duplicate endpoint is dropped and phase wraps without
+resetting simulator state. Reference-state resets seed the incremental action
+target, filter and delay history from the sampled joints. Reset calls with
+`dt=0` do not advance phase or other environments' reference clocks.
+
+Imitation rewards track palm position/orientation, relative body poses, global
+body velocities, joints and five fingertip positions. Contact terms favor the
+thumb/middle/little tripod, discourage support-point slip, palm/inter-finger
+contacts and non-distal contacts, and favor a 5 mm COM projection margin. That
+margin uses the actual load-bearing contact triangle and whole-hand subtree COM;
+it is a reward objective, not a guarantee about an untrained policy's balance.
+Tracking loss terminates an episode after a short reset grace period.
+
+Training metrics include joint/tip RMSE, loaded-tripod fraction, COM margin,
+phase and the upstream command's tracking/sampling statistics. Checkpoints retain
+adaptive-sampling history. Run provenance includes the resolved configuration,
+seed, source revision and hashes, archived motion and motion hash. The new
+[596-value actor interface](policy-interface.md#dance-tracking-interface) is
+incompatible with existing 392-value walking checkpoints.

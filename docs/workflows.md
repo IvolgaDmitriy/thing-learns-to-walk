@@ -1,5 +1,8 @@
 # Train, play and evaluate
 
+For procedural motion generation without training, see
+[kinematic dance references](dance.md).
+
 ## Install and train
 
 On Linux x86-64, install uv 0.11.3 or newer and use a driver compatible with

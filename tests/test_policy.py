@@ -4,6 +4,7 @@ import copy
 import json
 from functools import partial
 
+import numpy as np
 import pytest
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
@@ -83,6 +84,20 @@ def test_changed_stiffness_is_rejected_even_with_the_same_initial_pose():
     cfg.scene.entities["robot"].spec_fn = partial(floating_hand_spec, stiffness_scale=1.0)
     with pytest.raises(ValueError, match="spec_parameters"):
         validate_interface(expected, policy_interface(cfg))
+
+
+@pytest.mark.parametrize("task", ["WujiHand2-Flat", "WujiHand2-GetUp"])
+@pytest.mark.parametrize("hand", ["right", "left"])
+def test_uniform_drive_gains_and_original_effort_limits(task, hand):
+    cfg = play_env_cfg(load_env_cfg(task, play=True), hand)
+    model = cfg.scene.entities["robot"].spec_fn().compile()
+    baseline = play_env_cfg(load_env_cfg("WujiHand2-Baseline", play=True), hand)
+    original = baseline.scene.entities["robot"].spec_fn().compile()
+    assert model.nu == 20
+    np.testing.assert_array_equal(model.actuator_gainprm[:, 0], 1.0)
+    np.testing.assert_array_equal(model.actuator_biasprm[:, 1], -1.0)
+    np.testing.assert_array_equal(model.actuator_biasprm[:, 2], -0.02)
+    np.testing.assert_array_equal(model.actuator_forcerange, original.actuator_forcerange)
 
 
 def test_legacy_sidecar_is_bound_to_checkpoint_bytes(tmp_path):

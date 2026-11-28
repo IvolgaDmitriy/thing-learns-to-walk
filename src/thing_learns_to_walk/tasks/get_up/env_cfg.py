@@ -8,6 +8,7 @@ from mjlab.managers import MetricsTermCfg, ObservationTermCfg, RewardTermCfg
 from thing_learns_to_walk.common.pad_contact import pad_contact_cfg
 from thing_learns_to_walk.tasks.baseline.env_cfg import baseline_env_cfg
 from thing_learns_to_walk.tasks.baseline.mdp import height, palm_contact, walking_frame_quat
+from thing_learns_to_walk.tasks.drive import set_uniform_pd_gains
 
 from .contact import finger_contact_cost, finger_pair_sensors
 from .critic import GetUpCriticState
@@ -72,6 +73,7 @@ class HeldStand:
 def get_up_env_cfg(num_envs=2048, play=False):
     cfg = baseline_env_cfg(num_envs, play, randomization_profile="paper")
     cfg.policy_variant = "get_up"
+    set_uniform_pd_gains(cfg, kp=1.0, kd=0.02)
     cfg.commands.clear()
     for group in cfg.observations.values():
         group.terms["command"] = ObservationTermCfg(func=zero_twist)

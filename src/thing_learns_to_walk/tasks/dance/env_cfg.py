@@ -12,7 +12,6 @@ from mjlab.tasks.tracking import mdp as tracking
 from mjlab.utils.noise import UniformNoiseCfg
 
 from thing_learns_to_walk.tasks.baseline.env_cfg import baseline_env_cfg
-from thing_learns_to_walk.tasks.baseline.locomotion import STIFFNESS_SCALE
 from thing_learns_to_walk.tasks.baseline.mdp import palm_contact
 from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
 from thing_learns_to_walk.tasks.get_up.contact import finger_contact_cost, finger_pair_sensors
@@ -36,7 +35,7 @@ def dance_env_cfg(num_envs=2048, play=False):
     cfg.metrics.clear()
     cfg.events = {"reset": cfg.events["reset"]}
     robot = cfg.scene.entities["robot"]
-    robot.spec_fn = partial(floating_hand_spec, stiffness_scale=STIFFNESS_SCALE, payload_mass=0.0, friction=0.88)
+    robot.spec_fn = partial(floating_hand_spec, stiffness_scale=1.0, payload_mass=0.0, friction=0.88)
     # The reference legitimately approaches hard joint limits; do not clip its
     # RSI poses to Baseline's 90% soft range. The original hard limits remain.
     robot.articulation.soft_joint_pos_limit_factor = 1.0
@@ -114,16 +113,14 @@ def dance_env_cfg(num_envs=2048, play=False):
     command = {"command_name": "motion"}
     cfg.rewards = {
         "anchor_position": RewardTermCfg(
-            func=tracking.motion_global_anchor_position_error_exp, weight=1.0, params={**command, "std": 0.015}
+            func=tracking.motion_global_anchor_position_error_exp, weight=2.0, params={**command, "std": 0.004}
         ),
         "anchor_orientation": RewardTermCfg(
-            func=tracking.motion_global_anchor_orientation_error_exp, weight=1.0, params={**command, "std": 0.20}
+            func=tracking.motion_global_anchor_orientation_error_exp, weight=2.0, params={**command, "std": 0.05}
         ),
-        "body_position": RewardTermCfg(
-            func=tracking.motion_relative_body_position_error_exp, weight=1.0, params={**command, "std": 0.012}
-        ),
+        "body_position": RewardTermCfg(func=mdp.track_relative_bodies, weight=1.0, params={**command, "std": 0.012}),
         "body_orientation": RewardTermCfg(
-            func=tracking.motion_relative_body_orientation_error_exp, weight=0.5, params={**command, "std": 0.35}
+            func=mdp.track_relative_bodies, weight=0.5, params={**command, "std": 0.35, "orientation": True}
         ),
         "body_linear_velocity": RewardTermCfg(
             func=tracking.motion_global_body_linear_velocity_error_exp, weight=0.2, params={**command, "std": 0.10}
@@ -133,10 +130,27 @@ def dance_env_cfg(num_envs=2048, play=False):
         ),
         "joint_position": RewardTermCfg(func=mdp.track_joints, weight=2.0, params={"std": 0.25}),
         "joint_velocity": RewardTermCfg(func=mdp.track_joints, weight=0.3, params={"std": 1.5, "velocity": True}),
-        "fingertips": RewardTermCfg(func=mdp.track_tips, weight=2.0, params={"std": 0.012}),
+        "gesture_position": RewardTermCfg(
+            func=mdp.track_joints, weight=3.0, params={"std": 0.06, "gestures_only": True}
+        ),
+        "gesture_velocity": RewardTermCfg(
+            func=mdp.track_joints, weight=0.7, params={"std": 0.5, "velocity": True, "gestures_only": True}
+        ),
+        "quiet_gesture_bases": RewardTermCfg(func=mdp.quiet_gesture_bases, weight=-0.15),
+        "palm_linear_velocity": RewardTermCfg(
+            func=tracking.motion_global_body_linear_velocity_error_exp,
+            weight=0.5,
+            params={**command, "std": 0.015, "body_names": ("right_palm_link",)},
+        ),
+        "palm_angular_velocity": RewardTermCfg(
+            func=tracking.motion_global_body_angular_velocity_error_exp,
+            weight=0.5,
+            params={**command, "std": 0.15, "body_names": ("right_palm_link",)},
+        ),
+        "fingertips": RewardTermCfg(func=mdp.track_tips, weight=3.0, params={"std": 0.004}),
         "support": RewardTermCfg(func=mdp.support_match, weight=1.0),
         "com_support": RewardTermCfg(func=mdp.com_support, weight=0.5, params={"margin": 0.005}),
-        "support_slip": RewardTermCfg(func=mdp.support_slip, weight=-0.3),
+        "support_slip": RewardTermCfg(func=mdp.support_slip, weight=-0.3, params={"speed_scale": 0.02}),
         "palm_contact": RewardTermCfg(func=palm_contact, weight=-2.0),
         "finger_contact": RewardTermCfg(func=finger_contact_cost, weight=-0.5),
         **regularization,
@@ -145,7 +159,7 @@ def dance_env_cfg(num_envs=2048, play=False):
         "time_out": TerminationTermCfg(func=base.time_out, time_out=True),
         "tracking_lost": TerminationTermCfg(func=mdp.failed_tracking),
     }
-    cfg.episode_length_s = 1e9 if play else 24.0
+    cfg.episode_length_s = 1e9 if play else 120.0
     cfg.metrics = {
         name: MetricsTermCfg(func=mdp.tracking_metric, params={"quantity": name})
         for name in ("joint_rmse_rad", "tip_rmse_m", "com_margin_m", "tripod_loaded", "phase")

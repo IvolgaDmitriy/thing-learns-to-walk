@@ -2,6 +2,7 @@
 """Dance observations, imitation terms, and loaded-tripod geometry."""
 
 import torch
+from mjlab.tasks.tracking import mdp as tracking
 from mjlab.utils.lab_api.math import quat_apply_inverse, quat_error_magnitude
 
 from .motion import SUPPORT_FINGERS, quaternion_error_vector
@@ -70,17 +71,44 @@ def com_observation(env):
     return com_margin(env)[:, None]
 
 
-def track_joints(env, std=0.25, velocity=False):
+def track_joints(env, std=0.25, velocity=False, gestures_only=False):
     command = motion(env)
     actual = command.robot_joint_vel if velocity else command.robot_joint_pos
     target = command.joint_vel if velocity else command.joint_pos
-    return torch.exp(-(actual - target).square().mean(-1) / std**2)
+    error = actual - target
+    if gestures_only:
+        error = error.reshape(env.num_envs, 5, 4)[:, (1, 3)].flatten(1)
+    return torch.exp(-error.square().mean(-1) / std**2)
+
+
+def track_relative_bodies(env, std, command_name="motion", orientation=False):
+    # The phase advances before physics; refresh the alignment with the current
+    # robot palm when these relative rewards are evaluated after integration.
+    env.command_manager.get_term(command_name).update_relative_body_poses()
+    reward = (
+        tracking.motion_relative_body_orientation_error_exp
+        if orientation
+        else tracking.motion_relative_body_position_error_exp
+    )
+    return reward(env, command_name=command_name, std=std)
 
 
 def track_tips(env, std=0.012):
     command = motion(env)
     error = (command.robot_tip_pos_w - command.tip_pos_w).square().sum(-1).mean(-1)
     return torch.exp(-error / std**2)
+
+
+def quiet_gesture_bases(env, speed_scale=0.2, lookahead=2):
+    """Penalize base motion only during an authored hold, away from its edges."""
+    command = motion(env)
+    joints = (4, 5, 12, 13)
+    held = torch.ones(env.num_envs, len(joints), dtype=torch.bool, device=env.device)
+    for offset in (-lookahead, 0, lookahead):
+        frame = (command.time_steps + offset) % command.motion.time_step_total
+        held &= command.motion.joint_vel[frame][:, joints].abs() < 0.05
+    velocity = command.robot_joint_vel[:, joints]
+    return ((velocity / speed_scale).square() * held).mean(-1)
 
 
 def support_match(env):
@@ -92,14 +120,14 @@ def com_support(env, margin=0.005):
     return torch.exp(-error)
 
 
-def support_slip(env):
+def support_slip(env, speed_scale=0.02):
     command = motion(env)
     loaded, _, positions = contact_state(env)
     robot = command.robot.data
     links = command.distal_ids
     offset = positions - robot.body_link_pos_w[:, links]
     velocity = robot.body_link_lin_vel_w[:, links] + torch.cross(robot.body_link_ang_vel_w[:, links], offset, dim=-1)
-    return ((velocity[:, :, :2] / 0.02).square().sum(-1) * loaded).mean(-1)
+    return ((velocity[:, :, :2] / speed_scale).square().sum(-1) * loaded).mean(-1)
 
 
 def failed_tracking(env, position=0.045, orientation=0.9, tip_error=0.05, grace_seconds=0.3):

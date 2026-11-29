@@ -14,6 +14,12 @@ from thing_learns_to_walk.tasks.baseline.locomotion import (
 
 
 class DancePositionAction(IncrementalPositionAction):
+    def process_actions(self, actions):
+        super().process_actions(actions)
+        # The policy observed phase t. Score the resulting physics state against
+        # t+dt, rather than rewarding a one-frame-delayed copy of the motion.
+        self._env.command_manager.get_term("motion").prepare_physics_step()
+
     def reset(self, env_ids=None):
         super().reset(env_ids)
         ids = slice(None) if env_ids is None else env_ids
@@ -29,6 +35,13 @@ class DancePositionActionCfg(IncrementalPositionActionCfg):
 
 
 class DancePositionActuator(FilteredPositionActuator):
+    def edit_spec(self, spec, target_names):
+        super().edit_spec(spec, target_names)
+        for actuator in self._mjs_actuators:
+            actuator.gainprm[0] = self.cfg.kp
+            actuator.biasprm[1] = -self.cfg.kp
+            actuator.biasprm[2] = -self.cfg.kd
+
     def reset(self, env_ids=None):
         super().reset(env_ids)
         # MotionCommand calls robot.reset() AFTER writing the reference state.
@@ -50,5 +63,8 @@ class DancePositionActuator(FilteredPositionActuator):
 
 @dataclass(kw_only=True)
 class DancePositionActuatorCfg(FilteredPositionActuatorCfg):
+    kp: float = 1.0
+    kd: float = 0.03
+
     def build(self, entity, target_ids, target_names):
         return DancePositionActuator(self, entity, target_ids, target_names)

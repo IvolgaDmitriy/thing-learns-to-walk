@@ -5,8 +5,10 @@ middle and little finger maintain geometric contact with the table. The index
 and ring finger perform semaphore gestures and alternating waves. Palm sway and
 bobbing are compensated by bounded inverse kinematics of the three supports.
 
-The choreography is inspired by Jürgen Otto's
-[Maratus speciosus video](https://www.youtube.com/watch?v=d_yYC5r8xMI) and
+The default choreography follows the display motifs in Dario Trovato's
+[Peacock Spider Dances to YMCA](https://www.youtube.com/watch?v=xYIUFEQeh3g),
+edited from Jürgen Otto's
+[Maratus speciosus video](https://www.youtube.com/watch?v=d_yYC5r8xMI), and
 [Hill & Otto's illustrated ethogram](https://peckhamia.com/peckhamia/PECKHAMIA_119.1.pdf).
 It is authored in robot coordinates, with slower timing and different morphology;
 it is not a reconstruction of the spider's 3D motion. No source video, images or
@@ -22,15 +24,31 @@ MUJOCO_GL=egl uv run --locked walk-dance --video --output logs/dance/kinematic
 MUJOCO_GL=egl uv run --locked walk-dance --stage 2 --video --output logs/dance/stage2
 ```
 
-The default is a 24-second loop sampled at 50 Hz. The four six-second phrases are
-semaphore, alternating waves, fan sway and bobbing. `--duration 48` slows the whole
-sequence by two; `--amplitude 0.5` reduces movement around the raised pose.
+The default is a continuous 24-second, 48-beat loop sampled at 50 Hz (120 BPM).
+Eight three-second phrases connect opening display, double semaphore, call and
+response, low sweep, fan sway, rising answer, and high/low maracas. Raised
+V-shaped gestures, alternating high/low arms and short display holds follow the
+source's visual motifs. Palm lean, turns and crouching follow the same score as
+the gestures. The main score uses quintic transitions with zero speed and
+acceleration at its accents;
+phrase boundaries carry the pose instead of resetting it. An additional bend
+travels from the base through the middle flexion joint to the fingertip, with
+small faster tip flicks in short packets. The two fingers have offset timing,
+and the wave is strongest while raised. In the final six seconds the palm sway
+and pulse stop. The base joints hold the fingers high while only the middle and
+distal flexion joints shake, then the lift changes and the shake repeats lower.
+The bursts stop during the lift change; the fingers return to the opening pose
+for the loop seam. Timing is authored for
+the robot and is not synchronized to the source soundtrack. No music is included.
+
+`--duration 48` slows the whole sequence by two; `--amplitude 0.5` reduces movement
+around the raised pose.
 `--root-height` is in metres. `--amplitude 0` produces the static raised pose.
 Use a distinct output directory for each reference; existing output is replaced.
 
-`--stage 1` is the original choreography and remains the default. `--stage 2`
-adds continuous body rolls, deeper crouching and larger motion of the support
-joints. It jointly fits palm translation and all three support fingers, with
+`--stage 2` is the default, unified program. `--stage 1` retains the original four
+six-second phrases (semaphore, alternating waves, fan sway, bobbing). Stage 2
+jointly fits palm translation and all three support fingers, with
 material contact-point targets and a 2.3 rad/s per-step speed bound on the support
 joints. Palm orientation follows the authored reference. The beginning and end
 hold the raised pose so that the loop settles before closing.
@@ -52,7 +70,7 @@ Outputs under the gitignored `logs/` directory:
 - `reference.npz`: named joint and body trajectories, velocities, support masks
   and geometric diagnostics.
 - `report.json`: resolved settings, source references, units, geometry checks,
-  code revision, dirty-tree status and reference/generator SHA-256 hashes.
+  code revision, dirty-tree status and reference/generator/choreography SHA-256 hashes.
 - `preview.mp4`: two-camera rendering when `--video` is enabled.
 
 ## Reference interface
@@ -70,7 +88,7 @@ The 20 joints use the asset's thumb-to-little ordering. Body arrays include ever
 robot body in asset order, excluding MuJoCo's world body. These six trajectory
 arrays can be read by mjlab 1.6's `MotionLoader`; select body indices through
 `body_names`. Additional fields include full MuJoCo `qpos`, fingertip positions,
-zero-based support finger indices `(0, 2, 4)`, phrase indices, floor clearance,
+zero-based support finger indices `(0, 2, 4)`, phrase indices and `phrase_names`, floor clearance,
 self-contact distances and COM projection margin. The final frame repeats the
 initial pose, and velocities use periodic central differences.
 
@@ -121,13 +139,13 @@ using mjlab 1.6's existing motion command, adaptive failure sampling, ghost
 reference visualization, managers and PPO runner. It is a hand-specific recipe,
 not a reproduction of the humanoid BeyondMimic protocol. CPU and CUDA integration
 checks cover reference loading, physical rollouts, checkpoint/inference round
-trips and both hands. Policy learning, dance quality and hardware performance
-have not been validated.
+trips and both hands. PPO parameter updates and nominal simulated tracking can
+be checked through the training, playback and evaluation entry points below.
+Hardware performance has not been validated.
 
-The prepared reference is `logs/motions/wuji_hand2_dance_stage2.npz`, copied from
-the generated stage-2 loop; its source report is alongside it as
-`wuji_hand2_dance_stage2.source.json`. These generated files are gitignored.
-To prepare it again after generating stage 2:
+The default reference path is `logs/motions/wuji_hand2_dance_stage2.npz`;
+generated files are gitignored and must be prepared locally. After generating
+stage 2, copy its reference and source report:
 
 ```bash
 mkdir -p logs/motions
@@ -135,8 +153,6 @@ cp logs/dance/stage2/reference.npz logs/motions/wuji_hand2_dance_stage2.npz
 cp logs/dance/stage2/report.json logs/motions/wuji_hand2_dance_stage2.source.json
 ```
 
-The training CLI/configuration is checked without starting PPO. Playback is
-checked with untrained native checkpoints; this does not establish dance quality.
 The entry points are:
 
 ```bash
@@ -145,6 +161,9 @@ uv run --locked walk-train WujiHand2-Dance \
 
 uv run --locked walk-play WujiHand2-Dance --checkpoint path/to/model.pt
 uv run --locked walk-play WujiHand2-Dance --checkpoint path/to/model.pt --hand left
+
+uv run --locked walk-evaluate WujiHand2-Dance --checkpoint path/to/model.pt \
+  --seconds 24 --num-trials 24 --output logs/evaluation/dance
 ```
 
 For a short CPU smoke run without a checkpoint or policy updates:
@@ -160,29 +179,77 @@ Playback selects `motion/reference.npz` archived beside the checkpoint when
 available. `--motion-file PATH` overrides that selection; the file must match the
 checkpoint's reference SHA-256. The Viser viewer exposes the native reference
 ghost and paused motion scrubber; there are no velocity joysticks for this task.
-`walk-evaluate` currently rejects Dance because its locomotion/recovery protocol
-does not describe motion tracking.
+`walk-evaluate` also selects the archived reference, with the same validated
+`--motion-file` override. Dance evaluation starts worlds at evenly spaced phases
+(the first world starts at frame zero). These are nominal phase tests, not
+independent randomized trials. It reports survival, first-episode durations,
+mean per-frame joint/gesture/tip RMSE, palm errors, loaded-tripod fraction and
+COM margin. Samples after the first failure are excluded from error and motion
+statistics; later resets never restore survival. `tracking-trace.npz` retains
+the active mask and actual/reference joints for inspecting gesture amplitudes.
+Survival alone does not establish imitation: check the trace and rendered motion,
+especially the faster middle/distal movements. Velocity/gait and domain
+randomization evaluation options do not apply to this protocol.
+
+The `quality` section evaluates movement separately from survival and PPO reward:
+joint and tip RMS error, palm orientation, unwanted base/palm motion during
+authored holds, and fitted gain/correlation/delay for each gesture joint and palm
+rotation axis. Positive delay means that the robot follows late. Constant target
+channels have no fitted motion gain. Quality excludes 0.3 s of reset settling;
+survival includes the entire episode. Per-phrase and per-cycle errors expose
+local failures and accumulating drift. The reported thresholds are explicit
+engineering targets, not an aesthetic grade or a hardware guarantee. Use at
+least `--seconds 48` to inspect two continuous loops rather than repeated resets.
+For three or more complete loops, the additional drift check limits each world's
+increase in cycle-averaged tip error to 0.5 mm relative to its first cycle. A
+short accurate rollout does not establish accuracy over a longer run.
 
 The task is built from a fresh Baseline configuration, then replaces its
 locomotion command, rewards, observations and terminations. It uses the native
 hand without the extra dorsal payload, the same 200 Hz physics / 50 Hz policy
 timing, hard joint/effort limits, bounded accumulated actions, drive filtering
-and delay. Physical domain randomization is off in this initial recipe; actor
+and delay. Every joint uses absolute **kp = 1.0 N m/rad** and
+**kd = 0.03 N m s/rad**; these override the native XML gains in both training
+and playback without changing force limits. Physical domain randomization is
+off in this initial recipe; actor
 observation noise and small reference-reset perturbations apply in training.
+Training episodes span 120 seconds, allowing the policy to experience five loops
+without reset. Initial XY offsets are bounded to 1 mm, and loaded-contact slip is
+penalized at a 20 mm/s scale. Playback resets remain exact.
 
 Training samples reference phases adaptively from failure statistics. Playback
 starts at frame zero. The duplicate endpoint is dropped and phase wraps without
-resetting simulator state. Reference-state resets seed the incremental action
+resetting simulator state. The action term prepares the next reference frame
+before physics, so post-integration rewards and the returned observations use
+the same phase. The command manager consumes that advance rather than advancing
+again, including when some worlds reset. Relative-body rewards refresh their
+palm alignment after integration. Reference-state resets seed the incremental action
 target, filter and delay history from the sampled joints. Reset calls with
 `dt=0` do not advance phase or other environments' reference clocks.
 
 Imitation rewards track palm position/orientation, relative body poses, global
-body velocities, joints and five fingertip positions. Contact terms favor the
+body velocities, joints and five fingertip positions. Separate, tighter
+gesture position/velocity terms keep the index/ring flexion from being averaged
+away by the twelve support joints. Palm position/orientation and palm-specific
+velocity terms preserve body expression and quiet pauses. A base-motion cost
+applies only when the authored base joints are stationary, with a guard before
+and after transitions so that it does not penalize an upcoming lift.
+Contact terms favor the
 thumb/middle/little tripod, discourage support-point slip, palm/inter-finger
 contacts and non-distal contacts, and favor a 5 mm COM projection margin. That
 margin uses the actual load-bearing contact triangle and whole-hand subtree COM;
 it is a reward objective, not a guarantee about an untrained policy's balance.
 Tracking loss terminates an episode after a short reset grace period.
+
+Dance PPO uses the project's existing diagnostic PPO implementation, including
+critic-fit metrics and projection of Gaussian noise parameters. Exploration
+starts at 0.1 with bounds [0.03, 0.1] and entropy coefficient 0.0005, allowing
+precision refinement without changing the deterministic actor interface or
+the physical drive delay/filter.
+For refinement of an existing checkpoint, `--agent.freeze-actor-normalizer True`
+keeps the learned input statistics fixed while the actor continues to train.
+It requires `--agent.initial-checkpoint PATH` or a resumed run; scratch training
+must learn its own normalization.
 
 Training metrics include joint/tip RMSE, loaded-tripod fraction, COM margin,
 phase and the upstream command's tracking/sampling statistics. Checkpoints retain

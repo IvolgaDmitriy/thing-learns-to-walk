@@ -1,4 +1,4 @@
-"""Optional native checkpoint round trips and inference on both CUDA devices."""
+"""Native checkpoint round trips and both-hand inference with CUDA physics."""
 
 from dataclasses import asdict
 
@@ -56,6 +56,12 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
         assert env.sim.model.body_mass.is_cuda
         assert env.sim.wp_data.qpos.device.is_cuda
         assert env.sim.wp_model.body_mass.device.is_cuda
+        if name == "Dance":
+            gains = env.sim.model.actuator_gainprm[..., 0]
+            bias = env.sim.model.actuator_biasprm
+            torch.testing.assert_close(gains, torch.ones_like(gains), rtol=0, atol=0)
+            torch.testing.assert_close(bias[..., 1], -torch.ones_like(gains), rtol=0, atol=0)
+            torch.testing.assert_close(bias[..., 2], torch.full_like(gains, -0.03), rtol=0, atol=0)
         if "twist" in right_cfg.commands:
             env.command_manager.get_term("twist").set_command(0.04)
         with torch.inference_mode():
@@ -63,11 +69,18 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
             assert obs["actor"].shape == (4, actor_size)
             assert obs["critic"].shape == (4, critic_size)
             for _ in range(100):
+                motion = env.command_manager.get_term("motion") if name == "Dance" else None
+                phase = motion.time_steps.clone() if motion is not None else None
                 actions = policy(obs)
                 assert actions.shape == (4, 20) and torch.isfinite(actions).all()
-                obs, reward, _, _ = wrapped.step(actions)
+                obs, reward, done, _ = wrapped.step(actions)
                 assert torch.isfinite(reward).all()
                 assert all(torch.isfinite(value).all() for value in obs.values())
+                if motion is not None:
+                    active = ~done.bool()
+                    expected = (phase + 1) % motion.motion.time_step_total
+                    torch.testing.assert_close(motion.time_steps[active], expected[active])
+                    assert (motion.time_steps[~active] == 0).all()
         for key, value in runner.alg.get_policy().state_dict().items():
             torch.testing.assert_close(value, before[key], atol=0, rtol=0)
     finally:

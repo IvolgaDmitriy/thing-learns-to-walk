@@ -15,6 +15,7 @@ from thing_learns_to_walk.hand_adapter import HandAdapter
 from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
 from thing_learns_to_walk.policy import policy_interface, validate_interface
 from thing_learns_to_walk.tasks.dance import mdp
+from thing_learns_to_walk.tasks.dance.evaluation import evaluate_tracking
 from thing_learns_to_walk.tasks.dance.motion import read_reference, validate_reference_kinematics
 from thing_learns_to_walk.tasks.dance.runner import DanceOnPolicyRunner
 
@@ -81,6 +82,14 @@ def test_reference_states_match_native_fk_and_controller_reset(dance_env):
     assert (motor.cfg.delay_min_lag, motor.cfg.delay_max_lag, motor.cfg.cutoff_hz) == (4, 4, 3)
 
 
+def test_dance_has_absolute_uniform_pd_gains_on_both_physical_hands(dance_env):
+    model = dance_env.sim.mj_model
+    np.testing.assert_allclose(model.actuator_gainprm[:, 0], 1.0, rtol=0, atol=0)
+    np.testing.assert_allclose(model.actuator_biasprm[:, 1], -1.0, rtol=0, atol=0)
+    np.testing.assert_allclose(model.actuator_biasprm[:, 2], -0.03, rtol=0, atol=0)
+    assert model.actuator_forcelimited.all()
+
+
 def test_partial_reset_preserves_other_worlds_and_their_drive_buffers(dance_env, monkeypatch):
     env = dance_env
     command = env.command_manager.get_term("motion")
@@ -124,7 +133,73 @@ def test_finite_physics_rollout_with_all_tracking_terms(dance_env):
         assert torch.isfinite(rewards).all()
         assert all(torch.isfinite(values).all() for values in obs.values())
         assert torch.isfinite(mdp.com_margin(env)).all()
-    assert len(env.reward_manager.active_terms) == 18
+    assert len(env.reward_manager.active_terms) == 23
+
+
+def test_physics_reward_and_post_step_observation_use_the_same_reference_frame(dance_env, monkeypatch):
+    env = dance_env
+    command = env.command_manager.get_term("motion")
+    set_frame(env, 347)
+    phases = []
+    original = env.reward_manager.compute
+
+    def capture_phase(*args, **kwargs):
+        phases.append(command.time_steps.clone())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(env.reward_manager, "compute", capture_phase)
+    env.step(torch.zeros(env.num_envs, 20))
+    torch.testing.assert_close(phases[0], torch.full_like(command.time_steps, 348))
+    torch.testing.assert_close(command.time_steps, phases[0])
+    original_termination = env.termination_manager.compute
+
+    def reset_one_world():
+        result = original_termination().clone()
+        result[1] = True
+        return result
+
+    monkeypatch.setattr(env.termination_manager, "compute", reset_one_world)
+    env.step(torch.zeros(env.num_envs, 20))
+    torch.testing.assert_close(phases[1], torch.full_like(command.time_steps, 349))
+    torch.testing.assert_close(command.time_steps, torch.tensor([349, 0, 349]))
+
+
+def test_gesture_objective_does_not_average_the_fingers_with_tripod_errors(monkeypatch):
+    actual = torch.zeros(2, 20)
+    target = torch.zeros_like(actual)
+    actual.reshape(2, 5, 4)[:, (0, 2, 4)] = 0.4
+    command = SimpleNamespace(robot_joint_pos=actual, joint_pos=target)
+    monkeypatch.setattr(mdp, "motion", lambda env: command)
+    env = SimpleNamespace(num_envs=2)
+    torch.testing.assert_close(mdp.track_joints(env, gestures_only=True), torch.ones(2))
+    assert (mdp.track_joints(env) < 0.5).all()
+    actual.reshape(2, 5, 4)[:, (1, 3)] = 0.4
+    assert (mdp.track_joints(env, std=0.12, gestures_only=True) < 0.01).all()
+
+
+def test_tracking_evaluation_never_counts_later_episodes_as_survival(dance_env, monkeypatch):
+    wrapper = RslRlVecEnvWrapper(dance_env, clip_actions=1.0)
+    original = wrapper.step
+    steps = 0
+
+    def injected_failure(actions):
+        nonlocal steps
+        obs, rewards, dones, extras = original(actions)
+        steps += 1
+        dones = dones.clone()
+        if steps in (5, 25):
+            dones[0] = True
+        return obs, rewards, dones, extras
+
+    monkeypatch.setattr(wrapper, "step", injected_failure)
+    result, trace = evaluate_tracking(dance_env, wrapper, lambda obs: torch.zeros(dance_env.num_envs, 20), seconds=0.6)
+    assert result["start_frames"] == [0, 400, 800]
+    assert result["episode_duration_s"][0] == pytest.approx(0.1)
+    assert not result["survived_by_env"][0]
+    assert result["resets_by_env"][0] >= 2
+    assert trace["active"][:5, 0].all()
+    assert not trace["active"][5:, 0].any()
+    dance_env.reset(seed=42)
 
 
 def test_full_left_actor_history_matches_the_canonical_right_state(dance_pair):
@@ -201,6 +276,10 @@ def test_public_training_configuration_parses_without_starting_learning(dance_mo
             "43",
             "--agent.logger",
             "tensorboard",
+            "--agent.initial-checkpoint",
+            str(tmp_path / "model.pt"),
+            "--agent.freeze-actor-normalizer",
+            "True",
             "--log-root",
             str(tmp_path),
         ],
@@ -209,6 +288,8 @@ def test_public_training_configuration_parses_without_starting_learning(dance_mo
     assert cfg.env.commands["motion"].motion_file == str(dance_motion_file)
     assert cfg.env.scene.num_envs == 3 and cfg.agent.seed == 43
     assert cfg.log_root == str(tmp_path) and cfg.agent.logger == "tensorboard"
+    assert cfg.agent.initial_checkpoint == str(tmp_path / "model.pt")
+    assert cfg.agent.freeze_actor_normalizer
 
 
 def test_viser_listener_denial_fails_before_background_startup(monkeypatch):

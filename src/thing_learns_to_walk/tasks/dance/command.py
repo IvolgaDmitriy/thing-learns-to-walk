@@ -44,6 +44,7 @@ class DanceMotionCommand(MotionCommand):
             0
         ]
         self._advance = torch.zeros(env.num_envs, dtype=torch.bool, device=self.device)
+        self._reference_prepared = False
 
     @property
     def phase(self):
@@ -82,7 +83,19 @@ class DanceMotionCommand(MotionCommand):
             self._advance[:] = dt > 0
         else:
             self._advance[env_ids] = dt > 0
+        if self._reference_prepared:
+            # Actions already advanced the reference before the physics step.
+            # In particular, do not advance newly reset worlds a second time.
+            self._advance.zero_()
+            self._reference_prepared = False
         super().compute(dt, env_ids)
+
+    def prepare_physics_step(self):
+        """Advance once before physics so rewards and returned observations agree."""
+        if self._reference_prepared:
+            raise RuntimeError("Dance reference was prepared twice without a command update")
+        self.time_steps[:] = (self.time_steps + 1) % self.motion.time_step_total
+        self._reference_prepared = True
 
     def _update_command(self, env_ids=None):
         # The closed clip wraps in reference space only. Never teleport the

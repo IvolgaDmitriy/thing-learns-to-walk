@@ -17,6 +17,8 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
 from thing_learns_to_walk.assets.wuji_hand2.model import load_spec
+from thing_learns_to_walk.dance.choreography import PHRASES as PROGRAM_PHRASES
+from thing_learns_to_walk.dance.choreography import RAISED, TOTAL_BEATS, sample_program
 
 SUPPORT_FINGERS = (0, 2, 4)  # Thumb, middle, little; zero-based dataset indices.
 GESTURE_FINGERS = (1, 3)  # Index, ring.
@@ -48,6 +50,7 @@ STANCE_SEED = np.array(
 )
 PHRASES = ("Semaphore", "Alternating waves", "Fan sway", "Bobbing")
 REFERENCES = (
+    "https://www.youtube.com/watch?v=xYIUFEQeh3g",
     "https://www.youtube.com/watch?v=d_yYC5r8xMI",
     "https://peckhamia.com/peckhamia/PECKHAMIA_119.1.pdf",
     "https://doi.org/10.1371/journal.pone.0025390",
@@ -60,7 +63,7 @@ class DanceConfig:
     fps: int = 50
     amplitude: float = 1.0
     root_height: float = 0.085
-    stage: int = 1
+    stage: int = 2
 
     def validate(self):
         if self.stage not in (1, 2):
@@ -276,7 +279,14 @@ def _gesture(phase):
 
 
 def prescribed_pose(t, cfg, home):
-    """Four phrases, blended with zero first/second derivatives at boundaries."""
+    """Sample the continuous stage-2 score or the original four phrases."""
+    if cfg.stage == 2:
+        gestures, angles, shift, phrase, _ = sample_program(t, cfg.duration)
+        q = home.copy().reshape(5, 4)
+        q[list(GESTURE_FINGERS)] = RAISED + cfg.amplitude * (gestures - RAISED)
+        rotation = Rotation.from_euler("xyz", cfg.amplitude * angles) * Rotation.from_quat(PALM_DOWN, scalar_first=True)
+        root = cfg.amplitude * shift + np.array([0, 0, cfg.root_height])
+        return np.r_[root, rotation.as_quat(scalar_first=True), q.ravel()], phrase
     phase = (t / cfg.duration * 4) % 4
     phrase = min(int(phase), 3)
     u = phase - phrase
@@ -309,17 +319,6 @@ def prescribed_pose(t, cfg, home):
         angles[1] = 0.035 * np.sin(4 * np.pi * u)
     angles *= cfg.amplitude * envelope
     shift *= cfg.amplitude * envelope
-    if cfg.stage == 2:
-        u = t / cfg.duration
-        fade = _smoothstep((u - 0.04) / 0.08) * _smoothstep((0.96 - u) / 0.08)
-        beat = 2 * np.pi * 6 * u
-        strength = cfg.amplitude * fade
-        angles = strength * np.array([0.16 * np.sin(beat), 0.12 * np.sin(beat / 2 + 0.3), 0.20 * np.sin(beat / 2 + 1)])
-        shift = strength * np.array(
-            [0.004 * np.sin(beat / 2), -0.004 * np.sin(beat), -0.006 - 0.008 * (1 - np.cos(beat)) / 2]
-        )
-        for k, finger in enumerate(GESTURE_FINGERS):
-            q[finger] = raised[k] + fade * (q[finger] - raised[k])
     rotation = Rotation.from_euler("xyz", angles) * Rotation.from_quat(PALM_DOWN, scalar_first=True)
     shift[2] += cfg.root_height
     return np.r_[shift, rotation.as_quat(scalar_first=True), q.ravel()], phrase
@@ -386,7 +385,11 @@ def generate_reference(cfg=DanceConfig()):
                 support_error[n, k] = ik.solve(finger, anchors[finger], home[4 * finger : 4 * finger + 4])
         if cfg.stage == 2:
             data.qpos[:3] = previous_root
-            support_error[n] = ik.solve_tripod(home, pose[:3].copy(), 1 / cfg.fps)
+            if n == 0 or cfg.amplitude > 0:
+                support_error[n] = ik.solve_tripod(home, pose[:3].copy(), 1 / cfg.fps)
+            else:
+                # A static reference must not accumulate numerical IK drift.
+                support_error[n] = support_error[0]
             if n == count - 1:
                 if np.max(np.abs(data.qpos - qpos[0])) > 1e-4:
                     raise RuntimeError("Stage 2 did not settle sufficiently to close the loop")
@@ -440,6 +443,7 @@ def generate_reference(cfg=DanceConfig()):
         "com_support_margin_m": support_margin,
         "com_pos_w": com,
         "phrase": phrases,
+        "phrase_names": np.array(PROGRAM_PHRASES if cfg.stage == 2 else PHRASES),
     }
     summary = {
         "config": asdict(cfg),
@@ -453,6 +457,12 @@ def generate_reference(cfg=DanceConfig()):
         "support_fingers": ["thumb", "middle", "little"],
         "gesture_fingers": ["index", "ring"],
         "references": REFERENCES,
+        "choreography": {
+            "phrases": list(PROGRAM_PHRASES if cfg.stage == 2 else PHRASES),
+            "beats": TOTAL_BEATS if cfg.stage == 2 else None,
+            "tempo_bpm": 60 * TOTAL_BEATS / cfg.duration if cfg.stage == 2 else None,
+            "timing": "authored robot timing; not synchronized to the source soundtrack",
+        },
         "joint_limit_violation_rad": float(
             np.maximum(ik.bounds[:, 0] - qpos[:, 7:], qpos[:, 7:] - ik.bounds[:, 1]).clip(0).max()
         ),

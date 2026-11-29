@@ -74,6 +74,8 @@ thumb through little, four joints each. Actions retain the existing bounded
 accumulated-tanh mapping, 20 ms transport delay and 3 Hz drive filter. On a
 reference-state reset, accumulated action targets, filter state and transport
 history are seeded from that reference frame rather than the nominal stance.
+All 20 Dance drives use absolute kp=1.0 and kd=0.03. Both values are included in
+the actuator interface; checkpoints trained with different gains are rejected.
 
 The left actor conversion stays in `hand_adapter.py`, before the frozen right
 normalizer: polar position vectors reflect Y, axial rotation/velocity vectors

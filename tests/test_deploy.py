@@ -13,9 +13,10 @@ from mjlab.tasks.registry import load_rl_cfg
 from rsl_rl.models import MLPModel
 from tensordict import TensorDict
 
+from thing_deploy import cli
 from thing_deploy.cli import Controller, State
 from thing_deploy.gamepad import CIRCLE, EVENT, L1, TRIANGLE, Gamepad, Input
-from thing_deploy.hand import DryHand, WujiHand
+from thing_deploy.hand import DryHand, WujiHand, joint_fault_details
 from thing_deploy.imu_calibration import G, Recording
 from thing_deploy.imu_ekf import CalibratedEkf, EkfConfig, replay, validate_deployment_imu
 from thing_deploy.policy import load_policy
@@ -68,7 +69,7 @@ def test_policy_selection_cadence_and_restart(bundle):
     assert len(policies[1].history) == 8
     previous_target = policies[1].target.copy()
     controller.tick(Input("stop"))
-    assert not hand.enabled
+    assert hand.enabled and hand.zero_torque_active
     controller.tick(Input("previous"))
     controller.tick(Input("prepare"))
     for _ in range(200):
@@ -76,6 +77,40 @@ def test_policy_selection_cadence_and_restart(bundle):
     controller.tick(Input("run"))
     assert controller.state == State.POLICY and controller.index == 0
     np.testing.assert_array_equal(policies[1].target, previous_target)
+
+
+def test_zero_torque_main_loop_uses_absolute_200hz_deadlines(bundle, tmp_path, monkeypatch):
+    policy = load_policy(bundle)
+    hand = DryHand(policy)
+    clock = [0.0]
+    tick_times = []
+    original_tick = Controller.tick
+
+    def tick(controller, controls):
+        tick_times.append(clock[0])
+        original_tick(controller, controls)
+        clock[0] += 0.001  # Model processing time inside every drive tick.
+
+    def sleep(duration):
+        clock[0] += duration
+
+    def poll():
+        if len(tick_times) == 10:
+            raise KeyboardInterrupt
+        return Input()
+
+    joystick = tmp_path / "joystick"
+    joystick.touch()
+    monkeypatch.setattr(cli, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+    monkeypatch.setattr(cli, "load_policy", lambda _: policy)
+    monkeypatch.setattr(cli, "DryHand", lambda *_: hand)
+    monkeypatch.setattr(cli, "Gamepad", lambda _: SimpleNamespace(poll=poll))
+    monkeypatch.setattr(Controller, "tick", tick)
+    monkeypatch.setattr("sys.argv", ["walk-deploy", str(bundle), "--dry-run", "--joystick", str(joystick)])
+    with pytest.raises(KeyboardInterrupt):
+        cli.main()
+    np.testing.assert_allclose(tick_times, np.arange(10) * 0.005, atol=1e-12)
+    assert hand.zero_sent == 10 and not hand.enabled
 
 
 def test_config_cannot_be_swapped_or_edited(bundle, tmp_path):
@@ -128,7 +163,17 @@ def test_controller_initial_events_stop_priority_and_disconnect():
         pad.poll()
 
 
-def test_sdk_frame_reordering_imu_and_stale_data():
+@pytest.mark.parametrize("severity", ["Warning", "Error", None])
+def test_joint_warning_continues_but_errors_and_unknown_codes_stop(monkeypatch, severity):
+    info = {"name": "Example", "severity": severity} if severity else None
+    monkeypatch.setattr("thing_deploy.hand.joint_code_info", lambda _: info)
+    details = joint_fault_details([SimpleNamespace(nid=4, error_code_current=3)])
+    assert (details == "") == (severity == "Warning")
+    if severity != "Warning":
+        assert "nid=4 code=0x0003" in details
+
+
+def test_sdk_frame_reordering_imu_and_stale_data(monkeypatch):
     h = WujiHand.__new__(WujiHand)
     h.rotation, h.gravity, h.last_imu = np.eye(3), None, None
     h.imu_filter, h.filtered_imu = None, None
@@ -141,7 +186,9 @@ def test_sdk_frame_reordering_imu_and_stale_data():
         linear_acceleration=SimpleNamespace(x=0, y=0, z=9.81),
         angular_velocity=SimpleNamespace(x=1.0, y=0, z=0),
     )
-    diagnostics = [SimpleNamespace(error_code_current=0)] * 20
+    diagnostics = [
+        SimpleNamespace(nid=i + 1, status_word=SimpleNamespace(ext_state=2), error_code_current=0) for i in range(20)
+    ]
     h.samples = {
         "imu": (now, imu),
         "joint": (now, SimpleNamespace(joints=joints)),
@@ -151,6 +198,22 @@ def test_sdk_frame_reordering_imu_and_stale_data():
     np.testing.assert_allclose(q, np.arange(20) * 0.01)
     np.testing.assert_allclose(gravity, [0, 0, -1])
     np.testing.assert_allclose(gyro, [1, 0, 0])
+    monkeypatch.setattr("thing_deploy.hand.joint_code_info", lambda _: {"name": "Example", "severity": "Error"})
+    diagnostics[4].error_code_current = 0x1234
+    with pytest.raises(RuntimeError, match="nid=5 code=0x1234"):
+        h.read()
+    monkeypatch.setattr("thing_deploy.hand.joint_code_info", lambda _: {"name": "Example", "severity": "Warning"})
+    h.read()  # A known warning must allow the complete control read to continue.
+    diagnostics[4].error_code_current = 0
+    missing = diagnostics.pop()
+    with pytest.raises(RuntimeError, match="19/20 joints"):
+        h.read()
+    diagnostics.append(missing)
+    h.enabled = True
+    diagnostics[4].status_word.ext_state = 1
+    with pytest.raises(RuntimeError, match=r"NID, state\)=\[\(5, 1\)\]"):
+        h.read()
+    h.enabled = False
     h.samples["imu"] = (now - 2, imu)
     with pytest.raises(TimeoutError, match="Stale"):
         h.read()
@@ -203,10 +266,22 @@ def test_live_session_effort_caps_and_cleanup_on_publish_failure(left_bundle, mo
     device.nid_to_joint_index.side_effect = int
     device.online_joints_count.return_value.get.return_value = 20
     device.control_mode.return_value.get.return_value = "mit_v2"
-    device.mit_params.return_value.get.return_value = [SimpleNamespace(kp=1.0, kd=0.02)] * 20
+    stored_gains = np.zeros((20, 2))
+
+    def set_gains(values):
+        stored_gains[:] = values
+
+    device.mit_params.return_value.set.side_effect = set_gains
+    device.mit_params.return_value.get.side_effect = lambda: [SimpleNamespace(kp=kp, kd=kd) for kp, kd in stored_gains]
     initial_caps = np.linspace(0.08, 0.8, 20)
     caps = np.minimum(initial_caps, policy.effort)
-    device.effort_limit.return_value.get.side_effect = [initial_caps, caps]
+    stored_caps = initial_caps.copy()
+    device.effort_limit.return_value.get.side_effect = lambda: stored_caps.copy()
+
+    def set_caps(values):
+        stored_caps[:] = values
+
+    device.effort_limit.return_value.set.side_effect = set_caps
     subscriptions = []
     for resource, frame in (
         (device.joint_states, SimpleNamespace(joints=positions)),
@@ -218,7 +293,12 @@ def test_live_session_effort_caps_and_cleanup_on_publish_failure(left_bundle, mo
     manager = Mock()
     manager.connect.return_value = device
     publisher = device.joint_command.return_value.publish.return_value
-    publisher.send.side_effect = ConnectionError("publish failure")
+
+    def fail_position_publish(commands):
+        if any(abs(command[0]) > 1e-8 for command in commands):
+            raise ConnectionError("publish failure")
+
+    publisher.send.side_effect = fail_position_publish
     monkeypatch.setitem(
         sys.modules,
         "wuji_sdk",
@@ -227,44 +307,105 @@ def test_live_session_effort_caps_and_cleanup_on_publish_failure(left_bundle, mo
             JointCommand=lambda *args: args,
             WujiHand2=TestDevice,
             ControlMode=SimpleNamespace(MitV2="mit_v2"),
+            FeedForwardMode=SimpleNamespace(Off=0),
         ),
     )
     monkeypatch.setattr(time, "monotonic", lambda: 0.0)
     with pytest.raises(ConnectionError, match="publish failure"), ExitStack() as stack:
         robot = WujiHand(stack, policy, serial, imu_bundle)
-        assert not device.enable.called
+        assert robot.enabled and robot.zero_torque_active
+        np.testing.assert_array_equal(stored_gains, np.zeros((20, 2)))
         Controller([policy], robot).tick(Input("prepare"))
     np.testing.assert_allclose(device.effort_limit.return_value.set.call_args.args[0], caps)
     device.enable.assert_called_once()
-    assert device.disable.call_count == 2
+    assert device.disable.call_count == 4
     publisher.close.assert_called_once()
     for sub in subscriptions:
         sub.close.assert_called_once()
     manager.disconnect_all.assert_called_once()
 
 
+@pytest.fixture(scope="module")
+def left_bundles(tmp_path_factory):
+    paths = {}
+    for task in ("WujiHand2-Flat", "WujiHand2-GetUp"):
+        root = tmp_path_factory.mktemp(task)
+        cfg = TASKS[task](num_envs=1, play=True)
+        agent = load_rl_cfg(task)
+        actor = MLPModel(
+            TensorDict({"actor": torch.zeros(1, 392)}, batch_size=[1]),
+            agent.obs_groups,
+            "actor",
+            20,
+            hidden_dims=agent.actor.hidden_dims,
+            activation=agent.actor.activation,
+            obs_normalization=True,
+            distribution_cfg=agent.actor.distribution_cfg.copy(),
+        )
+        checkpoint = root / "model.pt"
+        torch.save(
+            {"infos": {"policy_interface": policy_interface(cfg, actor)}, "actor_state_dict": actor.state_dict()},
+            checkpoint,
+        )
+        export(task, checkpoint, root / "bundle", "left")
+        paths[task] = root / "bundle/config.yaml"
+    return paths
+
+
 @pytest.fixture(scope="module", params=["WujiHand2-Flat", "WujiHand2-GetUp"])
-def left_bundle(request, tmp_path_factory):
-    root = tmp_path_factory.mktemp(request.param)
-    cfg = TASKS[request.param](num_envs=1, play=True)
-    agent = load_rl_cfg(request.param)
-    actor = MLPModel(
-        TensorDict({"actor": torch.zeros(1, 392)}, batch_size=[1]),
-        agent.obs_groups,
-        "actor",
-        20,
-        hidden_dims=agent.actor.hidden_dims,
-        activation=agent.actor.activation,
-        obs_normalization=True,
-        distribution_cfg=agent.actor.distribution_cfg.copy(),
-    )
-    checkpoint = root / "model.pt"
-    torch.save(
-        {"infos": {"policy_interface": policy_interface(cfg, actor)}, "actor_state_dict": actor.state_dict()},
-        checkpoint,
-    )
-    export(request.param, checkpoint, root / "bundle", "left")
-    return root / "bundle/config.yaml"
+def left_bundle(request, left_bundles):
+    return left_bundles[request.param]
+
+
+def test_getup_to_flat_preserves_hold_filter_and_inference_phase(left_bundles, monkeypatch):
+    getup, flat = (load_policy(left_bundles[name]) for name in ("WujiHand2-GetUp", "WujiHand2-Flat"))
+    getup.session = SimpleNamespace(run=lambda *_: [np.full((1, 20), 0.2, dtype=np.float32)])
+    observations = []
+
+    def infer(_, feed):
+        observations.append(feed["observation"].copy())
+        return [np.zeros((1, 20), dtype=np.float32)]
+
+    flat.session = SimpleNamespace(run=infer)
+    hand = DryHand(getup)
+    hand.q = (getup.nominal - 0.1).clip(getup.lower, getup.upper)
+    controller = Controller([getup, flat], hand)
+    controller.tick(Input("prepare"))
+    controller.tick(Input("run"))
+    gains, zero_sent = hand.gains.copy(), hand.zero_sent
+    with monkeypatch.context() as patch:
+        for name in ("disable", "enable", "zero_torque", "activate_policy"):
+            patch.setattr(hand, name, lambda *_: pytest.fail("Handoff changed motor enable or gain state"))
+        for controls in (Input("next"), Input(), Input()):
+            controller.tick(controls)
+            assert controller.index == 0 and controller.steps == 1
+        assert controller.phase == 0 and controller.pending_index == 1
+        previous = controller.output.copy()
+        hand.q = (previous - 0.04).clip(flat.lower, flat.upper)
+        controller.tick(Input())
+        assert controller.index == 1 and controller.state == State.POLICY and controller.steps == 2
+        assert hand.enabled and not hand.zero_torque_active and hand.zero_sent == zero_sent
+        np.testing.assert_array_equal(hand.gains, gains)
+        alpha = 1 - np.exp(-2 * np.pi * flat.config["cutoff_hz"] * flat.config["drive_period_s"])
+        limit = flat.speed * flat.config["drive_period_s"]
+        np.testing.assert_allclose(controller.output, previous + np.clip(alpha * (flat.nominal - previous), -limit, limit))
+        np.testing.assert_array_equal(observations[0][0, 208:368], np.zeros(160))
+        np.testing.assert_array_equal(flat.target, flat.nominal)
+    controller.tick(Input("stop"))
+    assert controller.state == State.ZERO_TORQUE
+
+
+def test_circle_cancels_pending_getup_to_flat(left_bundles):
+    getup, flat = (load_policy(left_bundles[name]) for name in ("WujiHand2-GetUp", "WujiHand2-Flat"))
+    hand = DryHand(getup)
+    controller = Controller([getup, flat], hand)
+    controller.tick(Input("prepare"))
+    controller.tick(Input("run"))
+    controller.tick(Input("next"))
+    assert controller.pending_index == 1
+    controller.tick(Input("stop"))
+    assert controller.pending_index is None and controller.index == 0
+    assert controller.state == State.ZERO_TORQUE and len(flat.history) == 0
 
 
 def deployment_imu(policy):
@@ -402,3 +543,111 @@ def test_imu_contract_is_checked_before_sdk_connection(left_bundle, failure):
         bundle["sample_rate_hz"] = 25
     with pytest.raises(ValueError):
         validate_deployment_imu(bundle, policy.config, "test-left")
+
+
+def test_zero_torque_prepare_policy_and_circle_use_distinct_gains(left_bundle):
+    policy = load_policy(left_bundle)
+    hand = DryHand(policy, (1.0, 0.05))
+    controller = Controller([policy, policy], hand)
+    assert controller.state == State.ZERO_TORQUE
+    np.testing.assert_array_equal(hand.gains, np.zeros((20, 2)))
+    initial = hand.q.copy()
+    controller.tick(Input("next"))
+    assert controller.index == 1 and hand.sent == 0
+    np.testing.assert_array_equal(hand.q, initial)
+    controller.tick(Input("prepare"))
+    np.testing.assert_allclose(hand.gains, np.tile([1.0, 0.05], (20, 1)))
+    for _ in range(1000):
+        if controller.state == State.READY:
+            break
+        controller.tick(Input())
+    assert controller.state == State.READY
+    controller.tick(Input("run"))
+    np.testing.assert_array_equal(hand.gains, policy.gains)
+    assert controller.state == State.POLICY
+    selected = controller.index
+    controller.tick(Input("next"))
+    assert controller.index == selected
+    steps = controller.steps
+    controller.tick(Input("stop"))
+    assert controller.state == State.ZERO_TORQUE and hand.enabled and hand.zero_torque_active
+    np.testing.assert_array_equal(hand.gains, np.zeros((20, 2)))
+    controller.tick(Input("stop"))
+    assert controller.steps == steps
+
+
+def mock_gain_transport(policy, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+
+    monkeypatch.setitem(
+        sys.modules,
+        "wuji_sdk",
+        SimpleNamespace(ControlMode=SimpleNamespace(MitV2=5), FeedForwardMode=SimpleNamespace(Off=0)),
+    )
+    h = WujiHand.__new__(WujiHand)
+    h.hand, h.publisher = Mock(), Mock()
+    h.command = lambda *values: values
+    h.enabled, h.zero_torque_active = True, False
+    h.imu_filter = object()
+    h.prepare_gains = np.tile([1.0, 0.05], (20, 1))
+    h.lock = Lock()
+    h.samples = {
+        "diagnostics": (
+            time.monotonic(),
+            SimpleNamespace(
+                joints=[SimpleNamespace(status_word=SimpleNamespace(ext_state=2), error_code_current=0)] * 20
+            ),
+        )
+    }
+    h.read = lambda: (policy.nominal.copy(), np.array([0, -1, 0]), np.zeros(3))
+    h.hand.enable.side_effect = lambda: h.samples.__setitem__(
+        "diagnostics", (time.monotonic(), h.samples["diagnostics"][1])
+    )
+    h.hand.online_joints_count.return_value.get.return_value = 20
+    h.hand.control_mode.return_value.get.return_value = 5
+    actual_gains = policy.gains.copy()
+    h.hand.mit_params.return_value.set.side_effect = lambda values: actual_gains.__setitem__(slice(None), values)
+    h.hand.mit_params.return_value.get.side_effect = lambda: [SimpleNamespace(kp=kp, kd=kd) for kp, kd in actual_gains]
+    h.hand.effort_limit.return_value.get.return_value = policy.effort.copy()
+    commands = []
+
+    def send(values):
+        commands.append((np.array(values), actual_gains.copy()))
+        if np.all(np.array(values)[:, 0] == 0):
+            np.testing.assert_array_equal(actual_gains, np.zeros((20, 2)))
+
+    h.publisher.send.side_effect = send
+    return h, commands
+
+
+def test_sdk_clears_gains_before_zero_and_restores_exported_gains(left_bundle, monkeypatch):
+    policy = load_policy(left_bundle)
+    h, commands = mock_gain_transport(policy, monkeypatch)
+    h.zero_torque()
+    assert h.enabled and h.zero_torque_active
+    np.testing.assert_array_equal(commands[-1][0], np.zeros((20, 3)))
+    h.hand.set_constant.assert_called_with(0)
+    h.hand.set_position_table.assert_called_with(False)
+    h.enable(policy)
+    np.testing.assert_allclose(commands[-1][1], np.tile([1, 0.05], (20, 1)))
+    h.activate_policy(policy, policy.nominal)
+    # The measured-pose seed is still sent with preparation gains.
+    np.testing.assert_allclose(commands[-1][1], np.tile([1, 0.05], (20, 1)))
+    h.send(policy.nominal)
+    np.testing.assert_array_equal(commands[-1][1], policy.gains)
+    h.zero_torque()
+    np.testing.assert_array_equal(commands[-1][0], np.zeros((20, 3)))
+    assert h.enabled and h.zero_torque_active
+
+
+def test_failed_zero_gain_readback_never_publishes_or_enables(left_bundle, monkeypatch):
+    policy = load_policy(left_bundle)
+    h, _ = mock_gain_transport(policy, monkeypatch)
+    h.hand.mit_params.return_value.get.side_effect = None
+    h.hand.mit_params.return_value.get.return_value = [SimpleNamespace(kp=1, kd=0.05)] * 20
+    with pytest.raises(RuntimeError, match="readback differs"):
+        h.zero_torque()
+    assert not h.enabled and not h.zero_torque_active
+    h.publisher.send.assert_not_called()
+    h.hand.enable.assert_not_called()

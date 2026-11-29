@@ -86,6 +86,11 @@ def export(task, checkpoint, output, hand):
     imu = data.site("right_wrist_imu_frame").xmat.reshape(3, 3)
     joints = [model.joint(name) for name in JOINTS]
     drive = robot.articulation.actuators[0]
+    if not np.allclose(model.actuator_gear, np.tile([1, 0, 0, 0, 0, 0], (20, 1))):
+        raise ValueError("Deployment requires direct joint transmissions for physical PD gains")
+    kp, kd = model.actuator_gainprm[:, 0], -model.actuator_biasprm[:, 2]
+    if not np.allclose(model.actuator_biasprm[:, 1], -kp) or np.any(kp <= 0) or np.any(kd < 0):
+        raise ValueError("Expected positive joint-space position PD gains")
     config = {
         "controller": "flat_velocity_v1" if cfg.policy_variant == "flat" else "getup_position_v1",
         "task": task,
@@ -99,6 +104,9 @@ def export(task, checkpoint, output, hand):
         "period_s": interface["physics_dt"] * interface["decimation"],
         "drive_period_s": interface["physics_dt"],
         "cutoff_hz": drive.cutoff_hz,
+        "policy_kp_nm_per_rad": kp.tolist(),
+        "policy_kd_nm_s_per_rad": kd.tolist(),
+        "gain_source": "Nominal compiled checkpoint model; before episode domain randomization",
         "command_limits": list(cfg.commands["twist"].limits) if "twist" in cfg.commands else [0.0, 0.0, 0.0],
         "max_linear_speed": cfg.commands["twist"].max_linear_speed if "twist" in cfg.commands else 0.0,
         "nominal_rad": interface["default_joint_pos"],

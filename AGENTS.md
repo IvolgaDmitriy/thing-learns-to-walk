@@ -81,6 +81,11 @@ the standalone controller with `UV_PROJECT_ENVIRONMENT=.venv-deploy uv run
 --imu-config IMU/config.yaml --dry-run --steps 250`. Dry-run telemetry is mocked;
 it does not validate physical motion or timing. GetUp starts targets from measured
 joints and zero commands; Flat prepares its nominal stance. See `docs/workflows.md`.
+The deployment state machine starts in `zero_torque`; D-pad selection is allowed
+there and Circle returns there. Zero torque means enabled MIT V2 with zero gains,
+disabled feed-forward and a zero command stream. Preparation uses separately
+configured gains; active policy gains come from the compiled checkpoint model
+and are bound into the export. Faults and process exit disable motors and clear gains.
 
 For passive left-hand IMU comparison from ROS 2 MCAP recordings, use
 `UV_PROJECT_ENVIRONMENT=.venv-imu uv sync --locked --no-default-groups --group imu`.

@@ -107,8 +107,12 @@ ONNX takes the native raw history, applies side conversion and frozen
 normalization, and returns the deterministic actor output. For a physical
 left hand, export the **right-trained** checkpoint with `--hand left`.
 Export compares ONNX Runtime and PyTorch outputs before publishing the pair.
+The manifest also binds per-joint nominal PD gains from the compiled checkpoint
+model: `policy_kp_nm_per_rad` and `policy_kd_nm_s_per_rad`. These include model
+stiffness/damping scaling once, before episode randomization. Re-export older
+bundles that do not contain these gains.
 
-The scripted dry run walks through passive, prepare, ready and policy states.
+The scripted dry run walks through zero_torque, prepare, ready and policy states.
 Its mock hand follows sent targets immediately. To exercise the same controls
 with a real DualShock 4 and a mock hand, connect the gamepad by USB or Bluetooth:
 
@@ -135,25 +139,44 @@ number of the physical hand matching the export:
 
 | Input | Effect |
 | --- | --- |
-| D-pad left / right in passive | Select the previous / next YAML supplied on the command line |
-| Hold L1 and press Triangle | Flat: enable and approach nominal pose. GetUp: enable and hold the measured pose |
+| D-pad left / right in zero_torque | Select the previous / next YAML supplied on the command line |
+| Hold L1 and press Triangle | Use preparation gains; Flat approaches nominal pose, GetUp holds measured pose |
 | Hold R1 and press Cross in ready | Start the selected policy with fresh history and targets |
 | Left stick up / left, right stick left | Forward / left translation, counterclockwise yaw in the stance frame |
-| Circle | Disable joints and enter passive |
-| Ctrl-C | Disable joints, close SDK resources and exit |
+| Circle | Stop the policy and return to zero_torque |
+| Ctrl-C | Disable joints, clear gains, close SDK resources and exit |
 
-Pass multiple YAML paths for checkpoints of the same hand. Selection requires returning to passive, and
+Pass multiple YAML paths for checkpoints of the same hand. Selection requires returning to zero_torque, and
 the terminal prints the active slot and state. The policy integrates one
 action every 20 ms. The 200 Hz publisher filters targets at the exported
 cutoff and bounds joint speed and position. Physical transport supplies its
-own delay. MIT V2 retains the device's gains and caps each device effort limit
-at the exported model limit. Readback is checked before enabling.
+own delay. MIT V2 caps each device effort limit at the exported model limit.
+The runner checks gain and effort-limit readback.
+Known joint codes classified as `Warning` by the installed SDK do not interrupt
+control. Error codes and unrecognized codes stop execution; diagnostics identify
+the affected NID and code. Missing joints, loss of the enabled state and stale
+telemetry also stop execution.
+
+Startup enters **zero_torque**: motors are enabled with `kp=kd=0`, and zero
+position/velocity/effort commands stream at 200 Hz. Constant, velocity-table
+and position-table feed-forward are disabled. This differs from disabled motors.
+The transition first disables the motors, confirms MIT V2 and zero gain readback,
+then publishes zeros and enables. A gain/FF setup failure leaves the motors off.
+
+Preparation and ready use `--prepare-kp 1.0 --prepare-kd 0.05` by default
+(N·m/rad and N·m·s/rad). Starting policy control seeds the current measured pose,
+loads the selected policy's exported training gains and checks readback. The
+output filter starts from that measured pose to avoid a stiffness-switch jump.
+Circle clears gains before any zero-position command and returns to zero_torque.
+Shutdown disables the motors and clears gains. Feed-forward remains disabled in
+all three gain profiles. Run one process that publishes joint commands; stop
+other bench controllers before live deployment.
 
 GetUp starts its accumulated position targets from measured joints, matching
 `RecoveryAction.reset`, and supplies zero commands regardless of joystick sticks.
 Flat starts from its nominal stance. Each start clears observation history and
 last actions. Switching between GetUp and Flat is manual; no automatic recovery
-handoff is implemented. Circle disables the hand rather than holding its stance.
+handoff is implemented. Zero_torque does not hold a standing pose.
 
 The left SDK path processes every IMU callback through the same calibrated EKF
 used by replay and viewing. Startup requires at least one second of stationary
@@ -163,8 +186,8 @@ does not reinitialize the estimator during motion. The manufacturer rotation
 is fixed; the initial table pose is not forced to an ideal gravity direction.
 The existing right-hand path without an EKF bundle retains its complementary filter.
 Check your hand revision with the [passive MCAP check](imu-policy-check.md).
-Stale telemetry, timestamp/rate errors, joint faults
-or a disconnected joystick end the live loop and disable the hand.
+Telemetry older than 50 ms, timestamp/rate errors, joint faults or a disconnected
+joystick end the live loop, disable the hand and clear gains.
 [Wuji Hand 2 SDK examples](https://github.com/wuji-technology/wuji-sdk/tree/v2026.11.23/examples/python/wuji_hand_2)
 and the [IMU reference](https://docs.wuji.tech/docs/en/wuji-hand/latest/sdk-reference/imu)
 describe the device interfaces used here.

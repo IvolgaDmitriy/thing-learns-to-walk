@@ -60,6 +60,13 @@ class VelocityPolicy:
         self.upper = vector(config["max_rad"], 20)
         self.speed = vector(config["max_speed_rad_s"], 20)
         self.effort = vector(config["max_effort_nm"], 20)
+        if "policy_kp_nm_per_rad" not in config or "policy_kd_nm_s_per_rad" not in config:
+            raise ValueError("Re-export this policy to include its trained joint PD gains")
+        self.gains = np.column_stack(
+            (vector(config["policy_kp_nm_per_rad"], 20), vector(config["policy_kd_nm_s_per_rad"], 20))
+        )
+        if np.any(self.gains[:, 0] <= 0) or np.any(self.gains[:, 1] < 0):
+            raise ValueError("Invalid exported policy PD gains")
         if np.any(self.lower >= self.upper) or np.any(self.speed <= 0) or np.any(self.effort <= 0):
             raise ValueError("Invalid joint limits")
         if (self.nominal < self.lower).any() or (self.nominal > self.upper).any():

@@ -112,6 +112,12 @@ def movement_quality(trace, dt, period_s):
         "phrases": [],
         "cycles": [],
     }
+    # These diagnose sensor-feasible tracking separately; global targets and
+    # their thresholds remain in force, including unobserved position/yaw drift.
+    local_metrics = ("local_tip_rmse_m", "palm_tilt_error_rad")
+    for name in local_metrics:
+        if name in trace:
+            report[name] = rms(trace[name])
     if "raw_actions" in trace:
         actions = trace["raw_actions"][valid]
         report["action_clipped_fraction"] = float(np.mean(np.abs(actions) > 1))
@@ -128,6 +134,9 @@ def movement_quality(trace, dt, period_s):
                 "palm_orientation_rmse_rad": rms(trace["anchor_error_rad"], mask),
             }
         )
+        for name in local_metrics:
+            if name in trace:
+                report["phrases"][-1][name] = rms(trace[name], mask)
     for start in range(0, len(active), round(period_s / dt)):
         mask = valid.copy()
         mask[:start] = False
@@ -145,6 +154,9 @@ def movement_quality(trace, dt, period_s):
                 ],
             }
         )
+        for name in local_metrics:
+            if name in trace:
+                report["cycles"][-1][name] = rms(trace[name], mask)
     fits = [fit for fit in gesture_fit + body_fit if fit is not None]
     report["thresholds"] = {
         "gesture_rmse_rad": 0.015,

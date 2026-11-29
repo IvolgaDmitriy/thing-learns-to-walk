@@ -92,7 +92,7 @@ def policy_interface(cfg, actor_model=None) -> dict:
             "hand_source": "right",
             "reset_controller": "reference_phase_filter_and_delay_preload_v1",
         }
-        interface["command_frame"] = "native palm; polar position vectors and axial rotation-error vectors"
+        interface["command_frame"] = "native palm IMU and fixed-base FK; phase-conditioned joint/gravity reference"
         interface["command_units"] = {"phase": "unitless", "joint_pos": "rad", "joint_vel": "rad/s"}
     if activation != "identity":
         # Nonparametric output transforms cannot be inferred from state shapes.

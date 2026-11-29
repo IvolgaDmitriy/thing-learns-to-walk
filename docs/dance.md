@@ -200,6 +200,9 @@ survival includes the entire episode. Per-phrase and per-cycle errors expose
 local failures and accumulating drift. The reported thresholds are explicit
 engineering targets, not an aesthetic grade or a hardware guarantee. Use at
 least `--seconds 48` to inspect two continuous loops rather than repeated resets.
+Additional local FK tip RMS and gravity-vector tilt error distinguish pose
+tracking from accumulated world-position/yaw drift with the sensor-only actor.
+They do not replace the global error measurements or their thresholds.
 For three or more complete loops, the additional drift check limits each world's
 increase in cycle-averaged tip error to 0.5 mm relative to its first cycle. A
 short accurate rollout does not establish accuracy over a longer run.
@@ -213,9 +216,25 @@ and delay. Every joint uses absolute **kp = 1.0 N m/rad** and
 and playback without changing force limits. Physical domain randomization is
 off in this initial recipe; actor
 observation noise and small reference-reset perturbations apply in training.
+The actor uses joint proprioception, palm-frame gravity/gyro, reference gravity
+and fingertip tracking errors from fixed-base FK. It requires no measured global
+palm position, full orientation or absolute yaw. Full global tracking errors
+remain privileged critic/reward/evaluation quantities. See the
+[policy interface](policy-interface.md#dance-tracking-interface) for ordering,
+frames and hardware input requirements.
 Training episodes span 120 seconds, allowing the policy to experience five loops
 without reset. Initial XY offsets are bounded to 1 mm, and loaded-contact slip is
 penalized at a 20 mm/s scale. Playback resets remain exact.
+
+Scratch training widens gesture and fingertip imitation tolerances initially,
+then tightens them through mjlab's reward curriculum. At control steps
+0 / 6,000 / 12,000 / 24,000, gesture position standard deviations are
+0.20 / 0.12 / 0.09 / 0.06 rad and both local/world fingertip standard deviations are
+12 / 8 / 6 / 4 mm. The final stage starts after 1,000 default PPO updates
+(24 steps per rollout), independent of world count. Checkpoint resume restores
+the control-step clock and reapplies the corresponding stage. Playback and
+evaluation use the final tolerances without a curriculum; movement-quality
+thresholds do not change with training stages.
 
 Training samples reference phases adaptively from failure statistics. Playback
 starts at frame zero. The duplicate endpoint is dropped and phase wraps without
@@ -228,7 +247,12 @@ target, filter and delay history from the sampled joints. Reset calls with
 `dt=0` do not advance phase or other environments' reference clocks.
 
 Imitation rewards track palm position/orientation, relative body poses, global
-body velocities, joints and five fingertip positions. Separate, tighter
+body velocities, joints and five fingertip positions. Fingertip tracking splits
+its weight between local hand shape (2) and world placement (1). Local shape
+errors are penalized even if joint compensation keeps world tips close to the
+reference while the palm pose is wrong.
+Local targets are fixed-base FK, consistent with the actor's available signals.
+Separate, tighter
 gesture position/velocity terms keep the index/ring flexion from being averaged
 away by the twelve support joints. Palm position/orientation and palm-specific
 velocity terms preserve body expression and quiet pauses. A base-motion cost
@@ -255,5 +279,7 @@ Training metrics include joint/tip RMSE, loaded-tripod fraction, COM margin,
 phase and the upstream command's tracking/sampling statistics. Checkpoints retain
 adaptive-sampling history. Run provenance includes the resolved configuration,
 seed, source revision and hashes, archived motion and motion hash. The new
-[596-value actor interface](policy-interface.md#dance-tracking-interface) is
-incompatible with existing 392-value walking checkpoints.
+[584-value actor interface](policy-interface.md#dance-tracking-interface) is
+incompatible with the previous 596-value Dance actor and 392-value walking
+checkpoints. Train a new policy when switching from the old Dance observations;
+the previous policy's tracking results do not validate the new actor.

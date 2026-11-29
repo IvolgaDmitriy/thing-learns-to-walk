@@ -94,6 +94,19 @@ def test_changed_action_scale_or_joint_order_is_rejected():
         validate_interface(expected, altered)
 
 
+def test_dance_rejects_the_previous_actor_that_required_global_pose(dance_motion_file):
+    cfg = configure_motion(load_env_cfg("WujiHand2-Dance"), dance_motion_file)
+    current = policy_interface(cfg)
+    actor = cfg.observations["actor"].terms
+    assert "anchor_position" not in actor and "anchor_orientation" not in actor and "tip_positions" not in actor
+    assert {"anchor_position", "anchor_orientation", "tip_positions"} <= cfg.observations["critic"].terms.keys()
+    del actor["reference_gravity"], actor["tip_position_error"]
+    for name in ("anchor_position", "anchor_orientation", "tip_positions"):
+        actor[name] = copy.deepcopy(cfg.observations["critic"].terms[name])
+    with pytest.raises(ValueError, match="actor_terms"):
+        validate_interface(current, policy_interface(cfg))
+
+
 def test_changed_stiffness_is_rejected_even_with_the_same_initial_pose():
     cfg = load_env_cfg("WujiHand2-Flat")
     expected = policy_interface(cfg)

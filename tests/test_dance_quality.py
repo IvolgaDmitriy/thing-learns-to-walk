@@ -81,6 +81,8 @@ def test_long_quality_detects_drift_even_when_average_tip_error_passes():
         "reference_anchor_pos_w": reference_root[:, :, :3],
         "reference_anchor_quat_w": reference_root[:, :, 3:7],
         "tip_rmse_m": drift,
+        "local_tip_rmse_m": np.full((count, 1), 0.0002),
+        "palm_tilt_error_rad": np.full((count, 1), 0.01),
         "anchor_error_m": drift,
         "anchor_error_rad": np.zeros((count, 1)),
         "phase": (np.arange(count)[:, None] % 1200) / 1200,
@@ -88,3 +90,6 @@ def test_long_quality_detects_drift_even_when_average_tip_error_passes():
     report = movement_quality(trace, 0.02, 24)
     assert report["checks"]["tip_rmse_m"]
     assert not report["checks"]["cycle_drift"]
+    assert report["local_tip_rmse_m"] == pytest.approx(0.0002)
+    assert report["palm_tilt_error_rad"] == pytest.approx(0.01)
+    assert report["cycles"][-1]["local_tip_rmse_m"] == pytest.approx(0.0002)

@@ -50,6 +50,8 @@ def evaluate_tracking(env, wrapper, policy, seconds):
         "contact_pos_w",
         "contact_loaded",
         "support_slip_cost",
+        "local_tip_rmse_m",
+        "palm_tilt_error_rad",
     )
     trace = {name: [] for name in names}
     # Keep lazily allocated simulator/drive buffers reusable after evaluation.
@@ -82,6 +84,16 @@ def evaluate_tracking(env, wrapper, policy, seconds):
                 "contact_pos_w": mdp.contact_state(env)[2].clone(),
                 "contact_loaded": mdp.contact_state(env)[0].clone(),
                 "support_slip_cost": mdp.support_slip(env),
+                "local_tip_rmse_m": mdp.local_tip_error(env)
+                .reshape(env.num_envs, 5, 3)
+                .square()
+                .sum(-1)
+                .mean(-1)
+                .sqrt(),
+                "palm_tilt_error_rad": 2
+                * torch.asin(
+                    ((command.robot.data.projected_gravity_b - mdp.reference_gravity(env)).norm(dim=-1) / 2).clamp(0, 1)
+                ),
             }
             for name, value in values.items():
                 trace[name].append(value.detach().cpu())
@@ -106,7 +118,7 @@ def evaluate_tracking(env, wrapper, policy, seconds):
         "episode_duration_s": first_failure_s.cpu().tolist(),
         "resets_by_env": resets.cpu().tolist(),
     }
-    for name in names[4:11]:
+    for name in (*names[4:11], "local_tip_rmse_m", "palm_tilt_error_rad"):
         values = torch.as_tensor(arrays[name])
         results[name] = (values * active).sum().item() / active.sum().item()
         results[name + "_by_env"] = ((values * active).sum(0) / counts).tolist()

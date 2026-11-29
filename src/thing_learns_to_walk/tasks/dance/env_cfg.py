@@ -6,7 +6,14 @@ from dataclasses import fields
 from functools import partial
 
 from mjlab.envs import mdp as base
-from mjlab.managers import MetricsTermCfg, ObservationGroupCfg, ObservationTermCfg, RewardTermCfg, TerminationTermCfg
+from mjlab.managers import (
+    CurriculumTermCfg,
+    MetricsTermCfg,
+    ObservationGroupCfg,
+    ObservationTermCfg,
+    RewardTermCfg,
+    TerminationTermCfg,
+)
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.tasks.tracking import mdp as tracking
 from mjlab.utils.noise import UniformNoiseCfg
@@ -75,20 +82,28 @@ def dance_env_cfg(num_envs=2048, play=False):
         "last_action": ObservationTermCfg(func=base.last_action),
         "action_target": ObservationTermCfg(func=mdp.action_target),
         "motion": ObservationTermCfg(func=base.generated_commands, params={"command_name": "motion"}),
-        "anchor_position": ObservationTermCfg(func=mdp.anchor_position),
-        "anchor_orientation": ObservationTermCfg(func=mdp.anchor_orientation),
-        "tip_positions": ObservationTermCfg(func=mdp.target_tips),
     }
+    # Keep global pose information privileged. The actor's measured signals
+    # require only joint encoders and palm-frame gravity/gyro, as in deployment.
     critic = copy.deepcopy(actor)
     for term in critic.values():
         term.noise = None
     critic.update(
+        anchor_position=ObservationTermCfg(func=mdp.anchor_position),
+        anchor_orientation=ObservationTermCfg(func=mdp.anchor_orientation),
+        tip_positions=ObservationTermCfg(func=mdp.target_tips),
         body_positions=ObservationTermCfg(func=tracking.robot_body_pos_b, params={"command_name": "motion"}),
         body_orientations=ObservationTermCfg(func=tracking.robot_body_ori_b, params={"command_name": "motion"}),
         linear_velocity=ObservationTermCfg(func=base.base_lin_vel),
         filtered_target=ObservationTermCfg(func=mdp.drive_state),
         contact_loads=ObservationTermCfg(func=mdp.contact_loads),
         com_margin=ObservationTermCfg(func=mdp.com_observation),
+    )
+    actor.update(
+        reference_gravity=ObservationTermCfg(func=mdp.reference_gravity),
+        tip_position_error=ObservationTermCfg(
+            func=mdp.local_tip_error, noise=UniformNoiseCfg(n_min=-0.0005, n_max=0.0005)
+        ),
     )
     cfg.observations = {
         "actor": ObservationGroupCfg(terms=actor, history_length=4, enable_corruption=not play),
@@ -147,7 +162,8 @@ def dance_env_cfg(num_envs=2048, play=False):
             weight=0.5,
             params={**command, "std": 0.15, "body_names": ("right_palm_link",)},
         ),
-        "fingertips": RewardTermCfg(func=mdp.track_tips, weight=3.0, params={"std": 0.004}),
+        "fingertips": RewardTermCfg(func=mdp.track_tips, weight=1.0, params={"std": 0.004}),
+        "local_fingertips": RewardTermCfg(func=mdp.track_local_tips, weight=2.0, params={"std": 0.004}),
         "support": RewardTermCfg(func=mdp.support_match, weight=1.0),
         "com_support": RewardTermCfg(func=mdp.com_support, weight=0.5, params={"margin": 0.005}),
         "support_slip": RewardTermCfg(func=mdp.support_slip, weight=-0.3, params={"speed_scale": 0.02}),
@@ -160,6 +176,22 @@ def dance_env_cfg(num_envs=2048, play=False):
         "tracking_lost": TerminationTermCfg(func=mdp.failed_tracking),
     }
     cfg.episode_length_s = 1e9 if play else 120.0
+    if not play:
+        # Start with a usable imitation signal before demanding millimetre
+        # precision. These are control steps, independent of world count;
+        # the runner restores this clock when resuming a checkpoint.
+        for name, stages in (
+            ("gesture_position", ((0, 0.20), (6_000, 0.12), (12_000, 0.09), (24_000, 0.06))),
+            ("fingertips", ((0, 0.012), (6_000, 0.008), (12_000, 0.006), (24_000, 0.004))),
+            ("local_fingertips", ((0, 0.012), (6_000, 0.008), (12_000, 0.006), (24_000, 0.004))),
+        ):
+            cfg.curriculum[name + "_precision"] = CurriculumTermCfg(
+                func=base.reward_curriculum,
+                params={
+                    "reward_name": name,
+                    "stages": [{"step": step, "params": {"std": std}} for step, std in stages],
+                },
+            )
     cfg.metrics = {
         name: MetricsTermCfg(func=mdp.tracking_metric, params={"quantity": name})
         for name in ("joint_rmse_rad", "tip_rmse_m", "com_margin_m", "tripod_loaded", "phase")

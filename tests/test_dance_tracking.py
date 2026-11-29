@@ -4,12 +4,14 @@ from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
+import mujoco
 import numpy as np
 import pytest
 import torch
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+from mjlab.utils.lab_api.math import quat_from_euler_xyz, quat_mul
 
 from thing_learns_to_walk.hand_adapter import HandAdapter
 from thing_learns_to_walk.playback import HandPlaybackRunner, play_env_cfg
@@ -90,6 +92,62 @@ def test_dance_has_absolute_uniform_pd_gains_on_both_physical_hands(dance_env):
     assert model.actuator_forcelimited.all()
 
 
+def test_actor_history_is_independent_of_global_translation_and_yaw(dance_env):
+    env = dance_env
+    command = env.command_manager.get_term("motion")
+    set_frame(env, 347)
+    env.sim.data.qvel.zero_()
+    env.sim.forward()
+    ids = torch.arange(env.num_envs)
+    env.observation_manager.reset(ids)
+    before = {key: value.clone() for key, value in env.observation_manager.compute(update_history=True).items()}
+    before_local_reward = mdp.track_local_tips(env)
+    before_world_reward = mdp.track_tips(env)
+    yaw = quat_from_euler_xyz(torch.zeros(env.num_envs), torch.zeros(env.num_envs), torch.full((env.num_envs,), 0.7))
+    env.sim.data.qpos[:, :3] += torch.tensor([0.03, -0.02, 0.01])
+    env.sim.data.qpos[:, 3:7] = quat_mul(yaw, env.sim.data.qpos[:, 3:7])
+    env.sim.forward()
+    command.update_relative_body_poses()
+    env.observation_manager.reset(ids)
+    after = env.observation_manager.compute(update_history=True)
+    # Encoders, gravity and palm-frame gyro are unchanged. Global pose is
+    # privileged training state, so only the critic may detect this change.
+    torch.testing.assert_close(after["actor"], before["actor"], atol=1e-5, rtol=0)
+    assert not torch.allclose(after["critic"], before["critic"])
+    torch.testing.assert_close(mdp.track_local_tips(env), before_local_reward, atol=1e-6, rtol=0)
+    assert (before_world_reward - mdp.track_tips(env) > 0.5).all()
+
+
+def test_local_tip_error_is_reproducible_with_fixed_base_encoder_fk(dance_env):
+    env = dance_env
+    command = env.command_manager.get_term("motion")
+    set_frame(env, 347)
+    torch.testing.assert_close(mdp.reference_gravity(env), command.robot.data.projected_gravity_b, atol=1e-6, rtol=0)
+    env.sim.data.qpos[:, 13] += 0.08
+    env.sim.forward()
+    model = env.sim.mj_model
+    data = mujoco.MjData(model)
+    palm = model.body("robot/right_palm_link").id
+    tips = [model.site(f"robot/right_finger{finger}_tip").id for finger in range(1, 6)]
+
+    def encoder_fk(joints):
+        # Arbitrary fixed root: this computation needs no measured root pose.
+        data.qpos[:7] = [0, 0, 0, 1, 0, 0, 0]
+        data.qpos[7:] = joints.numpy()
+        mujoco.mj_kinematics(model, data)
+        rotation = data.xmat[palm].reshape(3, 3)
+        return (data.site_xpos[tips] - data.xpos[palm]) @ rotation
+
+    expected = np.stack(
+        [
+            encoder_fk(target) - encoder_fk(actual)
+            for target, actual in zip(command.joint_pos, command.robot_joint_pos, strict=True)
+        ]
+    ).reshape(env.num_envs, 15)
+    assert np.linalg.norm(expected) > 0.001
+    np.testing.assert_allclose(mdp.local_tip_error(env).numpy(), expected, atol=1e-6, rtol=0)
+
+
 def test_partial_reset_preserves_other_worlds_and_their_drive_buffers(dance_env, monkeypatch):
     env = dance_env
     command = env.command_manager.get_term("motion")
@@ -107,7 +165,7 @@ def test_partial_reset_preserves_other_worlds_and_their_drive_buffers(dance_env,
     torch.testing.assert_close(motor.filtered[other], before_filter[other], atol=0, rtol=0)
     torch.testing.assert_close(motor._delay_buffer.compute()[other], before_delay[other], atol=0, rtol=0)
     torch.testing.assert_close(env.action_manager.get_term("joint_pos").target[1], command.joint_pos[1])
-    assert obs["actor"].shape == (3, 596) and obs["critic"].shape == (3, 367)
+    assert obs["actor"].shape == (3, 584) and obs["critic"].shape == (3, 367)
     torch.testing.assert_close(command.robot_tip_pos_w[1], command.tip_pos_w[1], atol=1e-5, rtol=0)
 
 
@@ -133,7 +191,7 @@ def test_finite_physics_rollout_with_all_tracking_terms(dance_env):
         assert torch.isfinite(rewards).all()
         assert all(torch.isfinite(values).all() for values in obs.values())
         assert torch.isfinite(mdp.com_margin(env)).all()
-    assert len(env.reward_manager.active_terms) == 23
+    assert len(env.reward_manager.active_terms) == 24
 
 
 def test_physics_reward_and_post_step_observation_use_the_same_reference_frame(dance_env, monkeypatch):
@@ -358,5 +416,41 @@ def test_checkpoint_archives_motion_and_sampling_without_learning(dance_motion_f
         runtime.load(str(checkpoint), load_cfg={"actor": True})
         actions = runtime.get_inference_policy()(wrapped.get_observations())
         assert actions.shape == (3, 20) and torch.isfinite(actions).all()
+    finally:
+        env.close()
+
+
+def test_training_precision_curriculum_restores_the_checkpoint_clock(dance_motion_file, tmp_path):
+    cfg = tracking_cfg(dance_motion_file, play=False)
+    play = tracking_cfg(dance_motion_file)
+    validate_interface(policy_interface(cfg), policy_interface(play))
+    assert not play.curriculum
+    agent = load_rl_cfg("WujiHand2-Dance")
+    agent.actor.hidden_dims = agent.critic.hidden_dims = (16, 8)
+    env = ManagerBasedRlEnv(cfg, device="cpu")
+    try:
+        wrapped = RslRlVecEnvWrapper(env, clip_actions=1)
+        runner = DanceOnPolicyRunner(wrapped, asdict(agent), log_dir=str(tmp_path))
+        names = ("gesture_position", "fingertips", "local_fingertips")
+
+        def tolerances():
+            return tuple(env.reward_manager.get_term_cfg(name).params["std"] for name in names)
+
+        assert tolerances() == (0.20, 0.012, 0.012)
+        env.common_step_counter = 12_000
+        env.reset()
+        assert tolerances() == (0.09, 0.006, 0.006)
+        checkpoint = tmp_path / "model.pt"
+        runner.save(str(checkpoint))
+        env.common_step_counter = 0
+        env.reset()
+        assert tolerances() == (0.20, 0.012, 0.012)
+        runner.load(str(checkpoint))
+        assert env.common_step_counter == 12_000
+        assert tolerances() == (0.09, 0.006, 0.006)
+        env.common_step_counter = 24_000
+        env.reset()
+        assert tolerances() == (0.06, 0.004, 0.004)
+        assert tolerances() == tuple(play.rewards[name].params["std"] for name in names)
     finally:
         env.close()

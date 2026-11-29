@@ -17,7 +17,7 @@ pytestmark = pytest.mark.gpu
 
 @pytest.mark.parametrize(
     ("name", "actor_size", "critic_size"),
-    [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295), ("Dance", 596, 367)],
+    [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295), ("Dance", 584, 367)],
 )
 @pytest.mark.parametrize("hand", ["right", "left"])
 def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tmp_path, request):

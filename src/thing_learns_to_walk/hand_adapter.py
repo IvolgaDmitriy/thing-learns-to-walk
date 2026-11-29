@@ -19,9 +19,8 @@ DANCE_ACTOR_TERMS = (
     "last_action",
     "action_target",
     "motion",
-    "anchor_position",
-    "anchor_orientation",
-    "tip_positions",
+    "reference_gravity",
+    "tip_position_error",
 )
 DANCE_TERM_SIGNS = (
     (1,) * 20,
@@ -32,7 +31,6 @@ DANCE_TERM_SIGNS = (
     (1,) * 20,
     (1,) * 42,
     (1, -1, 1),
-    (-1, 1, -1),
     (1, -1, 1) * 5,
 )
 

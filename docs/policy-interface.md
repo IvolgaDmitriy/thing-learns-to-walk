@@ -2,7 +2,7 @@
 
 Baseline, Flat and GetUp share a 392-value actor input and 20 joint commands at
 50 Hz. GetUp supplies a zero velocity command for every history sample. The
-experimental Dance task uses a separate 596-value actor interface, described
+experimental Dance task uses a separate 584-value actor interface, described
 below. Each checkpoint contains the actor and its learned observation normalizer.
 
 ## Actor inputs
@@ -54,7 +54,7 @@ with its SHA-256. [Checkpoint validation](../src/thing_learns_to_walk/policy.py)
 ## Dance tracking interface
 
 Dance uses four history samples, with the same term-major, oldest-to-newest
-ordering. There are 149 values per sample:
+ordering. There are 146 values per sample (584 with history):
 
 | Term | Values | Convention |
 | --- | ---: | --- |
@@ -65,9 +65,27 @@ ordering. There are 149 values per sample:
 | `last_action` | 20 | Previous action |
 | `action_target` | 20 | Accumulated target minus nominal target, rad |
 | `motion` | 42 | Sine/cosine of phase, then reference joint positions and velocities |
-| `anchor_position` | 3 | Reference palm minus actual palm position, in actual palm coordinates, m |
-| `anchor_orientation` | 3 | Principal reference rotation error in actual palm coordinates, rad |
-| `tip_positions` | 15 | Five reference tips relative to the actual palm, in palm coordinates, m |
+| `reference_gravity` | 3 | Desired unit gravity vector in the reference palm frame, from the clip |
+| `tip_position_error` | 15 | Reference minus actual fingertip FK positions, each in its own palm frame, m |
+
+Measured actor inputs require joint encoders, palm-frame gravity and gyro.
+Joint velocities must come from telemetry or an encoder derivative. The target
+gravity vector is computed from the stored reference, without measuring a
+global orientation. Together with measured gravity it describes tilt; neither
+vector observes absolute yaw. Accelerometer data can be used to estimate gravity,
+as in the deployment gravity/gyro path; raw acceleration is not an actor input.
+
+For fingertip `i`, the local error is
+`R_ref.T * (tip_ref[i] - palm_ref) - R_actual.T * (tip_actual[i] - palm_actual)`.
+Each term is fixed-base FK from its own joint angles. Translation and yaw of
+the actual hand cancel, so this feature can be reproduced from joint encoders
+without a world-position or world-orientation estimate. Training adds up to
+0.5 mm uniform noise per local error component.
+
+The critic retains 367 simulator values, including the full reference palm
+position/orientation errors, world-relative targets, contacts and COM margin;
+with actor history its input is 951 values. Rewards and evaluation may also
+use global simulation state. Those quantities never enter the actor inputs.
 
 The reference joint values are absolute angles/velocities. Joint order remains
 thumb through little, four joints each. Actions retain the existing bounded
@@ -78,8 +96,8 @@ All 20 Dance drives use absolute kp=1.0 and kd=0.03. Both values are included in
 the actuator interface; checkpoints trained with different gains are rejected.
 
 The left actor conversion stays in `hand_adapter.py`, before the frozen right
-normalizer: polar position vectors reflect Y, axial rotation/velocity vectors
-reflect X and Z, and phase/joint values keep their signs. The command constructs
+normalizer: gravity and local position-error vectors reflect Y, angular velocity
+reflects X and Z, and phase/joint values keep their signs. The command constructs
 a physical left reference by reflecting the palm root and applying the same
 joint angles to the native left model's forward kinematics. This is playback of
 the right-trained policy; there is no left training configuration.
@@ -87,5 +105,7 @@ the right-trained policy; there is no left training configuration.
 Dance checkpoints record the canonical right motion-file SHA-256, tracked body
 names, reference command semantics and phase/reset convention. Relocating an
 identical reference is allowed; substituting another clip is incompatible.
-The actor uses simulated anchor position/orientation estimates. Hardware state
-estimation and deployment for this interface have not been implemented.
+The previous 596-value Dance actor depended on global palm pose and is
+incompatible with this interface. Loading its weights is rejected; train a new
+policy with the current observations. The standalone hardware controller/export
+for Dance has not been implemented.

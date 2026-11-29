@@ -30,6 +30,30 @@ def target_tips(env):
     return motion(env).target_tips_in_palm()
 
 
+def reference_gravity(env):
+    """Desired gravity direction from the clip; no measured global pose needed."""
+    command = motion(env)
+    return quat_apply_inverse(command.anchor_quat_w, command.robot.data.gravity_vec_w)
+
+
+def local_tip_error(env):
+    """Reference FK minus measured FK, each in its own palm frame, in metres.
+
+    These local positions depend only on the reference/measured joint angles.
+    World transforms cancel; hardware can compute them with fixed-base FK.
+    """
+    command = motion(env)
+    actual = quat_apply_inverse(
+        command.robot_anchor_quat_w[:, None].expand(-1, 5, -1),
+        command.robot_tip_pos_w - command.robot_anchor_pos_w[:, None],
+    )
+    target = quat_apply_inverse(
+        command.anchor_quat_w[:, None].expand(-1, 5, -1),
+        command.tip_pos_w - command.anchor_pos_w[:, None],
+    )
+    return (target - actual).flatten(1)
+
+
 def drive_state(env):
     robot = env.scene["robot"]
     # ctrl still contains the pre-reset value until the next physics substep.
@@ -96,6 +120,12 @@ def track_relative_bodies(env, std, command_name="motion", orientation=False):
 def track_tips(env, std=0.012):
     command = motion(env)
     error = (command.robot_tip_pos_w - command.tip_pos_w).square().sum(-1).mean(-1)
+    return torch.exp(-error / std**2)
+
+
+def track_local_tips(env, std=0.012):
+    """Track the observable hand shape without compensating for a wrong root pose."""
+    error = local_tip_error(env).reshape(env.num_envs, 5, 3).square().sum(-1).mean(-1)
     return torch.exp(-error / std**2)
 
 

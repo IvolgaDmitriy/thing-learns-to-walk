@@ -121,7 +121,7 @@ class InferenceEnv:
 
     def get_observations(self):
         if self.cfg.policy_variant == "dance":
-            actor_dim, critic_dim = 596, 367
+            actor_dim, critic_dim = 584, 367
         else:
             actor_dim = 392
             critic_dim = 295 if "domain_state" in self.cfg.observations["critic"].terms else 96
@@ -137,7 +137,7 @@ def test_checkpoint_inference_preserves_weights_and_normalizer(tmp_path, task, h
     cfg = TASKS[task](num_envs=2, play=True)
     if "motion" in cfg.commands:
         cfg.commands["motion"].motion_file = str(dance_motion_file)
-    size = 596 if cfg.policy_variant == "dance" else 392
+    size = 584 if cfg.policy_variant == "dance" else 392
     agent = load_rl_cfg(task)
     agent.actor.hidden_dims = agent.critic.hidden_dims = (16, 8)
     original = HandOnPolicyRunner(InferenceEnv(cfg), asdict(agent))

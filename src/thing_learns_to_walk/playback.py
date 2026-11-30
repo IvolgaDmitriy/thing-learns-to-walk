@@ -8,6 +8,7 @@ from .policy import policy_interface, validate_interface
 from .runner import HandOnPolicyRunner
 from .tasks.baseline.locomotion import mirror_root
 from .tasks.baseline.robot import floating_hand_spec
+from .tasks.drive import uniform_pd_hand_spec
 
 
 def play_env_cfg(right_cfg, hand: HandSide = "right"):
@@ -22,9 +23,12 @@ def play_env_cfg(right_cfg, hand: HandSide = "right"):
     cfg.hand_side = "left"
     robot = cfg.scene.entities["robot"]
     keywords = dict(robot.spec_fn.keywords)
-    if robot.spec_fn.func is not floating_hand_spec or keywords.get("hand_side", "right") != "right":
+    if (
+        robot.spec_fn.func not in (floating_hand_spec, uniform_pd_hand_spec)
+        or keywords.get("hand_side", "right") != "right"
+    ):
         raise ValueError("Expected the canonical floating right-hand model")
-    robot.spec_fn = partial(floating_hand_spec, **{**keywords, "hand_side": "left"})
+    robot.spec_fn = partial(robot.spec_fn.func, **{**keywords, "hand_side": "left"})
     root = mirror_root((*robot.init_state.pos, *robot.init_state.rot))
     robot.init_state.pos, robot.init_state.rot = root[:3], root[3:]
     reference = cfg.events["reset"].params["reference"]

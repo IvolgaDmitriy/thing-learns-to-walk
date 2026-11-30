@@ -21,7 +21,7 @@ from thing_deploy.imu_calibration import G, Recording
 from thing_deploy.imu_ekf import CalibratedEkf, EkfConfig, replay, validate_deployment_imu
 from thing_deploy.policy import load_policy
 from thing_learns_to_walk.policy import policy_interface
-from thing_learns_to_walk.scripts.export import export
+from thing_learns_to_walk.scripts.export import export, load_export_settings
 from thing_learns_to_walk.tasks import TASKS
 
 
@@ -141,6 +141,37 @@ def test_history_order_and_applied_action(bundle):
     np.testing.assert_array_equal(h[184:208].reshape(8, 3)[:, 0], [0] * 7 + [1])
     assert np.all(h[208:348] == 0) and np.all(h[348:368] == 1)
     np.testing.assert_allclose(policy.target, (q + 2 * 0.06 * np.tanh(1)).clip(policy.lower, policy.upper), atol=1e-6)
+
+
+@pytest.mark.parametrize("task", ["WujiHand2-Flat", "WujiHand2-GetUp"])
+def test_export_restores_uniform_pd_and_flat_holding_target(task, tmp_path):
+    from thing_learns_to_walk.playback import play_env_cfg
+
+    cfg = TASKS[task](num_envs=1, play=True)
+    robot = cfg.scene.entities["robot"]
+    original = robot.spec_fn().compile()
+    nominal = np.array(list(robot.init_state.joint_pos.values()))
+    settled = np.array(cfg.events["reset"].params["reference"]["joint_pos"])
+    expected = settled + original.actuator_gainprm[:, 0] * (nominal - settled) if task == "WujiHand2-Flat" else nominal
+    saved = {
+        "policy_variant": cfg.policy_variant,
+        "hand_side": "right",
+        "scene": {"entities": {"robot": {"spec_fn": {"state": [None, [], {"kp": 1.0, "kd": 0.02}, None]}}}},
+        "commands": {
+            name: {"limits": list(command.limits), "max_linear_speed": command.max_linear_speed}
+            for name, command in cfg.commands.items()
+        },
+    }
+    (tmp_path / "params").mkdir()
+    (tmp_path / "params/env.yaml").write_text(yaml.safe_dump(saved))
+    load_export_settings(tmp_path / "model.pt", cfg, load_rl_cfg(task))
+    np.testing.assert_allclose(list(robot.init_state.joint_pos.values()), expected, atol=1e-12)
+    for side in ("right", "left"):
+        model = play_env_cfg(cfg, side).scene.entities["robot"].spec_fn().compile()
+        np.testing.assert_array_equal(model.actuator_gainprm[:, 0], np.ones(20))
+        np.testing.assert_array_equal(model.actuator_biasprm[:, 1], -np.ones(20))
+        np.testing.assert_array_equal(model.actuator_biasprm[:, 2], np.full(20, -0.02))
+        np.testing.assert_array_equal(model.actuator_forcerange, original.actuator_forcerange)
 
 
 class Events(io.BytesIO):
@@ -388,7 +419,9 @@ def test_getup_to_flat_preserves_hold_filter_and_inference_phase(left_bundles, m
         np.testing.assert_array_equal(hand.gains, gains)
         alpha = 1 - np.exp(-2 * np.pi * flat.config["cutoff_hz"] * flat.config["drive_period_s"])
         limit = flat.speed * flat.config["drive_period_s"]
-        np.testing.assert_allclose(controller.output, previous + np.clip(alpha * (flat.nominal - previous), -limit, limit))
+        np.testing.assert_allclose(
+            controller.output, previous + np.clip(alpha * (flat.nominal - previous), -limit, limit)
+        )
         np.testing.assert_array_equal(observations[0][0, 208:368], np.zeros(160))
         np.testing.assert_array_equal(flat.target, flat.nominal)
     controller.tick(Input("stop"))

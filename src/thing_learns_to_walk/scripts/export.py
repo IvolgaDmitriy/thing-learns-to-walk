@@ -18,6 +18,7 @@ from thing_learns_to_walk.hand_adapter import AdaptedHandPolicy, HandAdapter
 from thing_learns_to_walk.playback import play_env_cfg
 from thing_learns_to_walk.policy import checkpoint_interface, file_sha256, policy_interface, validate_interface
 from thing_learns_to_walk.tasks import TASKS
+from thing_learns_to_walk.tasks.drive import set_uniform_pd_gains
 from thing_learns_to_walk.tasks.flat.actor import BOUNDED_MEAN_ACTOR, configure_checkpoint_actor
 
 
@@ -45,6 +46,12 @@ def load_export_settings(checkpoint, cfg, agent):
         saved = yaml.load((params / "env.yaml").read_text(), Loader=yaml.BaseLoader)
         if saved["policy_variant"] != cfg.policy_variant or saved["hand_side"] != "right":
             raise ValueError("Run configuration does not describe the selected right-trained policy")
+        spec = saved["scene"]["entities"]["robot"]["spec_fn"]["state"][2]
+        if "kp" in spec or "kd" in spec:
+            kp, kd = float(spec["kp"]), float(spec["kd"])
+            if not np.isfinite([kp, kd]).all() or kp <= 0 or kd < 0:
+                raise ValueError("Invalid saved uniform PD gains")
+            set_uniform_pd_gains(cfg, kp=kp, kd=kd, preserve_stance_preload=cfg.policy_variant == "flat")
         if "twist" in cfg.commands:
             twist = cfg.commands["twist"]
             twist.limits = tuple(map(float, saved["commands"]["twist"]["limits"]))

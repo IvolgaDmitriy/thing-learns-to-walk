@@ -1,9 +1,7 @@
 # Locomotion tasks
 
-The experimental `WujiHand2-Dance` task tracks the procedural dance reference.
-CPU/CUDA integration is checked; policy learning and dance quality remain
-unvalidated. See
-[dance generation and physical tracking](dance.md#experimental-physical-tracking-task).
+`WujiHand2-Dance` learns to track a procedural dance reference. See
+[dance generation, training and evaluation](dance.md).
 
 The walking tasks train the right WujiHand 2 to follow a planar velocity and yaw command.
 Baseline implements the crawling protocol from *Fingers as Legs* in MuJoCo.

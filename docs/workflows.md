@@ -1,11 +1,7 @@
 # Train, play and evaluate
 
-For procedural motion generation without training, see
-[kinematic dance references](dance.md).
-The experimental [Dance tracking task](dance.md#experimental-physical-tracking-task)
-uses the same training/playback launchers with a motion reference; its validation
-includes CPU/CUDA physics and inference, while policy learning remains a separate
-step.
+The [Dance guide](dance.md) covers reference generation and motion tracking with
+the same training, playback and evaluation launchers.
 
 ## Install and train
 

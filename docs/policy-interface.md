@@ -2,8 +2,8 @@
 
 Baseline, Flat and GetUp share a 392-value actor input and 20 joint commands at
 50 Hz. GetUp supplies a zero velocity command for every history sample. The
-experimental Dance task uses a separate 584-value actor interface, described
-below. Each checkpoint contains the actor and its learned observation normalizer.
+Dance task uses a separate 584-value actor interface, described below. Each
+checkpoint contains the actor and its learned observation normalizer.
 
 ## Actor inputs
 
@@ -53,8 +53,8 @@ with its SHA-256. [Checkpoint validation](../src/thing_learns_to_walk/policy.py)
 
 ## Dance tracking interface
 
-Dance uses four history samples, with the same term-major, oldest-to-newest
-ordering. There are 146 values per sample (584 with history):
+Dance uses **146 values × four history samples = 584 actor inputs**, with the
+same term-major, oldest-to-newest ordering and thumb-to-little joint order:
 
 | Term | Values | Convention |
 | --- | ---: | --- |
@@ -64,48 +64,29 @@ ordering. There are 146 values per sample (584 with history):
 | `angular_velocity` | 3 | Palm-frame angular velocity, rad/s |
 | `last_action` | 20 | Previous action |
 | `action_target` | 20 | Accumulated target minus nominal target, rad |
-| `motion` | 42 | Sine/cosine of phase, then reference joint positions and velocities |
+| `motion` | 42 | sin(2π phase), cos(2π phase), then 20 absolute reference joint angles (rad) and 20 velocities (rad/s) |
 | `reference_gravity` | 3 | Desired unit gravity vector in the reference palm frame, from the clip |
 | `tip_position_error` | 15 | Reference minus actual fingertip FK positions, each in its own palm frame, m |
 
-Measured actor inputs require joint encoders, palm-frame gravity and gyro.
-Joint velocities must come from telemetry or an encoder derivative. The target
-gravity vector is computed from the stored reference, without measuring a
-global orientation. Together with measured gravity it describes tilt; neither
-vector observes absolute yaw. Accelerometer data can be used to estimate gravity,
-as in the deployment gravity/gyro path; raw acceleration is not an actor input.
+Measured inputs are joint angles/velocities, estimated palm-frame gravity and
+gyro. Velocities may come from telemetry or encoder derivatives; raw acceleration
+is not an input. Reference gravity comes from the clip. Local fingertip errors
+are `FK_palm(q_reference) - FK_palm(q_measured)`, flattened thumb to little, XYZ
+per tip. Neither feature requires measured world position, full orientation or
+absolute yaw. The critic adds 367 privileged simulator values to the actor's 584
+(951 total), including global tracking errors, contacts and COM margin.
 
-For fingertip `i`, the local error is
-`R_ref.T * (tip_ref[i] - palm_ref) - R_actual.T * (tip_actual[i] - palm_actual)`.
-Each term is fixed-base FK from its own joint angles. Translation and yaw of
-the actual hand cancel, so this feature can be reproduced from joint encoders
-without a world-position or world-orientation estimate. Training adds up to
-0.5 mm uniform noise per local error component.
+Actions use the shared mapping and timing above. Reference-state resets seed
+accumulated targets, filter and delay history from the sampled joints.
+All 20 drives use **kp = 1.0 N m/rad**, **kd = 0.03 N m s/rad**;
+checkpoint loading validates both gains.
 
-The critic retains 367 simulator values, including the full reference palm
-position/orientation errors, world-relative targets, contacts and COM margin;
-with actor history its input is 951 values. Rewards and evaluation may also
-use global simulation state. Those quantities never enter the actor inputs.
+For left playback, `hand_adapter.py` reflects Y for gravity/reference-gravity
+and local tip-error vectors, and X/Z for gyro, before the frozen right normalizer.
+Phase, joint values and actions keep their signs. The physical left reference
+uses a reflected palm root and native left-hand FK with the same joint angles.
 
-The reference joint values are absolute angles/velocities. Joint order remains
-thumb through little, four joints each. Actions retain the existing bounded
-accumulated-tanh mapping, 20 ms transport delay and 3 Hz drive filter. On a
-reference-state reset, accumulated action targets, filter state and transport
-history are seeded from that reference frame rather than the nominal stance.
-All 20 Dance drives use absolute kp=1.0 and kd=0.03. Both values are included in
-the actuator interface; checkpoints trained with different gains are rejected.
-
-The left actor conversion stays in `hand_adapter.py`, before the frozen right
-normalizer: gravity and local position-error vectors reflect Y, angular velocity
-reflects X and Z, and phase/joint values keep their signs. The command constructs
-a physical left reference by reflecting the palm root and applying the same
-joint angles to the native left model's forward kinematics. This is playback of
-the right-trained policy; there is no left training configuration.
-
-Dance checkpoints record the canonical right motion-file SHA-256, tracked body
-names, reference command semantics and phase/reset convention. Relocating an
-identical reference is allowed; substituting another clip is incompatible.
-The previous 596-value Dance actor depended on global palm pose and is
-incompatible with this interface. Loading its weights is rejected; train a new
-policy with the current observations. The standalone hardware controller/export
-for Dance has not been implemented.
+Checkpoints bind the right-reference SHA-256, tracked bodies, command semantics
+and phase/reset convention. The duplicate endpoint is dropped; phase wraps
+without resetting physics. Identical relocated clips are accepted; different
+clips and the older 596-value Dance interface are rejected.

@@ -1,8 +1,20 @@
-# thing-learns-to-walk
+<p align="center">
+  <img src="docs/media/banner.png" alt="Thing learns to walk: a robotic hand getting up, standing, walking, and dancing" width="100%">
+</p>
 
-Reinforcement learning for **WujiHand 2** locomotion with
-[mjlab](https://github.com/mujocolab/mjlab), inspired by
-[Fingers as Legs: Learning Self-Supported Locomotion and Manipulation with an Anthropomorphic Hand](https://arxiv.org/abs/2609.17172).
+<p align="center">
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/version-0.6.0-8b5cf6" alt="Version 0.6.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="License: MIT"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.13-3776ab" alt="Python 3.13"></a>
+  <a href="https://github.com/mujocolab/mjlab"><img src="https://img.shields.io/badge/mjlab-1.6.0-3776ab" alt="mjlab 1.6.0"></a>
+</p>
+
+<p align="center">
+  <strong>thing-learns-to-walk</strong> is a personal side project teaching a robot hand
+  to get up, walk, and dance, just for the fun of it.<br>
+  Policies for <strong>WujiHand 2</strong> are trained with reinforcement learning in
+  <a href="https://github.com/mujocolab/mjlab">mjlab</a> and tested on the real hand. Inspired by <a href="https://arxiv.org/abs/2609.17172"><em>Fingers as Legs</em></a>.
+</p>
 
 **Simulation**
 

@@ -12,7 +12,6 @@ license = "MIT"
 license-files = ["LICENSE", "src/thing_learns_to_walk/assets/wuji_hand2/LICENSE"]
 dependencies = [
     "mjlab[cu128]==1.6.0",
-    # Newer mjviser releases install mujoco-core over mjlab's MuJoCo 3.11 package.
     "mjviser==0.0.14",
     "mujoco~=3.11.0",
     "numpy>=2,<3",
@@ -59,7 +58,7 @@ src = ["src"]
 extend-exclude = ["logs", ".local-agent"]
 
 [tool.ruff.lint]
-# Pragmatic subset of the Unitree project's rules; no mandatory annotations or docstrings.
+# Pragmatic subset of rules; no mandatory annotations or docstrings.
 select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "C4", "PIE", "RUF", "PTH"]
 ignore = [
     "B008",   # mjlab uses configuration objects as callback defaults.

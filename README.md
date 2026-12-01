@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/version-0.6.0-8b5cf6" alt="Version 0.6.0"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FIvolgaDmitriy%2Fthing-learns-to-walk%2Fmain%2Fpyproject.toml&amp;query=%24.project.version&amp;label=version&amp;color=8b5cf6" alt="Project version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="License: MIT"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.13-3776ab" alt="Python 3.13"></a>
   <a href="https://github.com/mujocolab/mjlab"><img src="https://img.shields.io/badge/mjlab-1.6.0-3776ab" alt="mjlab 1.6.0"></a>

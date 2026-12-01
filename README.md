@@ -4,9 +4,17 @@ Reinforcement learning for **WujiHand 2** locomotion with
 [mjlab](https://github.com/mujocolab/mjlab), inspired by
 [Fingers as Legs: Learning Self-Supported Locomotion and Manipulation with an Anthropomorphic Hand](https://arxiv.org/abs/2609.17172).
 
-| Baseline | Flat | GetUp | Dance |
+**Simulation**
+
+| GetUp | Baseline | Flat | Dance |
 | --- | --- | --- | --- |
-| ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) | ![GetUp hand righting itself and standing on its fingertips in simulation](docs/media/getup.gif) | ![Trained hand policy performing the dance in simulation](docs/media/dance.gif) |
+| ![GetUp hand righting itself and standing on its fingertips in simulation](docs/media/getup.gif) | ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) | ![Trained hand policy performing the dance in simulation](docs/media/dance.gif) |
+
+**Real hardware**
+
+| GetUp | Walk (work in progress) | Dance |
+| --- | --- | --- |
+| ![Real WujiHand 2 righting itself and standing on its fingertips](docs/media/getup-hardware.gif) | ![Real WujiHand 2 walking; gait is still being refined](docs/media/walk-hardware.gif) | ![Real WujiHand 2 performing the dance](docs/media/dance-hardware.gif) |
 
 Baseline follows the paper’s crawling protocol. Flat adds backward commands,
 pad-contact rewards and penalties for joint motion at rest. GetUp trains the hand
@@ -41,6 +49,5 @@ uv run --locked walk-play WujiHand2-Flat --checkpoint path/to/model.pt
 - [Wuji Technology](https://github.com/wuji-technology/wuji-description/tree/829c9aa27cb12c3a49d5b8d63c9869dd8f656702/hand2/hand2_2/body)
   for the Hand 2 description and meshes, with their original
   [MIT license and copyright](src/thing_learns_to_walk/assets/wuji_hand2/LICENSE).
-- [anymal_c_velocity](https://github.com/mujocolab/anymal_c_velocity) and
-  [unitree_rl_mjlab](https://github.com/unitreerobotics/unitree_rl_mjlab) for task-package
-  and workflow examples.
+- [Robotic Center](https://sber.ru/robocenter) for the inspiration and shared
+  enthusiasm for robotics.

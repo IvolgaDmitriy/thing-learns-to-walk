@@ -1,5 +1,8 @@
 # Train, play and evaluate
 
+The [Dance guide](dance.md) covers reference generation and motion tracking with
+the same training, playback and evaluation launchers.
+
 ## Install and train
 
 On Linux x86-64, install uv 0.11.3 or newer and use a driver compatible with
@@ -32,6 +35,9 @@ Open the Viser viewer on port 8080. The joysticks hold the last command after
 release. Center both to stop. Forward ports 8080 and 8081 for remote playback.
 Use `--hand left` to run the right-trained policy on the simulated left hand.
 Add `--heading-hold` for external yaw correction during translation.
+Viser requires permission to bind a local listening socket. If that is denied,
+playback reports the error before starting the viewer; use `--viewer none` with
+`--steps` for a finite headless rollout in a restricted environment.
 
 For a six-second headless recording at a commanded forward speed of 0.04 m/s:
 

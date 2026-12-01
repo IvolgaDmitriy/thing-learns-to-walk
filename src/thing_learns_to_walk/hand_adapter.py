@@ -11,6 +11,28 @@ HandSide = Literal["right", "left"]
 # order already agree. Polar vectors reflect Y; axial vectors reflect X and Z.
 ACTOR_TERMS = ("joint_pos", "gravity", "angular_velocity", "last_action", "command")
 TERM_SIGNS = ((1,) * 20, (1, -1, 1), (-1, 1, -1), (1,) * 20, (1, -1, -1))
+DANCE_ACTOR_TERMS = (
+    "joint_pos",
+    "joint_vel",
+    "gravity",
+    "angular_velocity",
+    "last_action",
+    "action_target",
+    "motion",
+    "reference_gravity",
+    "tip_position_error",
+)
+DANCE_TERM_SIGNS = (
+    (1,) * 20,
+    (1,) * 20,
+    (1, -1, 1),
+    (-1, 1, -1),
+    (1,) * 20,
+    (1,) * 20,
+    (1,) * 42,
+    (1, -1, 1),
+    (1, -1, 1) * 5,
+)
 
 
 class HandAdapter(nn.Module):
@@ -21,16 +43,20 @@ class HandAdapter(nn.Module):
     must maintain its own history and accumulated position targets.
     """
 
-    def __init__(self, hand: HandSide = "right", history_length: int = 8):
+    def __init__(self, hand: HandSide = "right", history_length: int = 8, profile: str = "walking"):
         super().__init__()
         if hand not in ("right", "left"):
             raise ValueError(f"Unknown hand side: {hand}")
         if history_length < 1:
             raise ValueError("history_length must be positive")
+        if profile not in ("walking", "dance"):
+            raise ValueError(f"Unknown hand observation profile: {profile}")
         self.hand = hand
         self.history_length = history_length
-        self.observation_size = 49 * history_length
-        signs = [value for term in TERM_SIGNS for _ in range(history_length) for value in term]
+        self.profile = profile
+        term_signs = DANCE_TERM_SIGNS if profile == "dance" else TERM_SIGNS
+        self.observation_size = sum(map(len, term_signs)) * history_length
+        signs = [value for term in term_signs for _ in range(history_length) for value in term]
         self.register_buffer("observation_signs", torch.tensor(signs, dtype=torch.float32))
 
     def observations_to_policy(self, observations: torch.Tensor) -> torch.Tensor:

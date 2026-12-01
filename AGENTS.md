@@ -63,14 +63,16 @@ Verified development commands:
 
 ```bash
 uv run --locked walk-list
+uv run --locked walk-play WujiHand2-Dance --agent zero --viewer none --steps 5 --device cpu
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked pytest -m 'not gpu'
 uv run --locked pytest tests/test_gpu.py
 ```
 
-GPU tests require CUDA in both Torch and Warp and the local imported checkpoints;
-they skip when those prerequisites are missing. Use `walk-train` for right-hand
+GPU tests require CUDA in both Torch and Warp. They create untrained native
+checkpoints and skip when CUDA is unavailable; they do not run policy learning.
+Use `walk-train` for right-hand
 training and `walk-play --hand right` or `walk-play --hand left` for playback of
 the same right-trained checkpoint.
 

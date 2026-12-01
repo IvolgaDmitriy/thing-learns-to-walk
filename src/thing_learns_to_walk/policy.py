@@ -80,6 +80,20 @@ def policy_interface(cfg, actor_model=None) -> dict:
         "assets_sha256": assets,
     }
     activation = getattr(actor_model, "actor_mean_activation", "identity")
+    if cfg.policy_variant == "dance":
+        motion = cfg.commands["motion"]
+        interface["tracking_reference"] = {
+            "schema": "wuji_dance_loop_v1",
+            "sha256": file_sha256(Path(motion.motion_file)),
+            "anchor_body_name": motion.anchor_body_name,
+            "body_names": list(motion.body_names),
+            "command": "sin_phase, cos_phase, 20 joint positions, 20 joint velocities",
+            "phase_wrap": "drop_duplicate_endpoint_then_wrap_without_sim_reset",
+            "hand_source": "right",
+            "reset_controller": "reference_phase_filter_and_delay_preload_v1",
+        }
+        interface["command_frame"] = "native palm IMU and fixed-base FK; phase-conditioned joint/gravity reference"
+        interface["command_units"] = {"phase": "unitless", "joint_pos": "rad", "joint_vel": "rad/s"}
     if activation != "identity":
         # Nonparametric output transforms cannot be inferred from state shapes.
         interface["actor_mean_activation"] = activation

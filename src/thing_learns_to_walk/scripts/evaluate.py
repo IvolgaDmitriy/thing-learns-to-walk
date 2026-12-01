@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Evaluate commanded locomotion or recovery from random tabletop poses."""
+"""Evaluate locomotion, tabletop recovery, or first-episode dance tracking."""
 
 import argparse
 import json
@@ -67,6 +67,7 @@ def main():
     parser.add_argument("--yaw-rate", type=float)
     parser.add_argument("--seed", type=int, default=43)
     parser.add_argument("--heading-hold", action="store_true")
+    parser.add_argument("--motion-file", type=Path, help="Dance reference; defaults to the checkpoint's archived clip")
     parser.add_argument(
         "--randomization-level",
         type=float,
@@ -87,6 +88,24 @@ def main():
     if not 0 <= args.randomization_level <= 1:
         parser.error("--randomization-level must be in [0, 1]")
     cfg = load_env_cfg(args.task, play=args.randomization_level == 0)
+    motion_cfg = cfg.commands.get("motion")
+    if motion_cfg is not None:
+        if (
+            args.heading_hold
+            or args.gait_trace
+            or args.speed is not None
+            or args.yaw_rate is not None
+            or args.randomization_level
+        ):
+            parser.error("Dance evaluation uses nominal tracking; velocity, gait and DR options do not apply")
+        archived = Path(args.checkpoint).parent / "motion/reference.npz"
+        if args.motion_file is not None:
+            motion_cfg.motion_file = str(args.motion_file)
+        elif archived.is_file():
+            motion_cfg.motion_file = str(archived)
+        motion_cfg.debug_vis = False
+    elif args.motion_file is not None:
+        parser.error("--motion-file applies only to Dance tracking")
     agent = load_rl_cfg(args.task)
     configure_checkpoint_actor(cfg, agent, args.checkpoint)
     cfg.scene.num_envs = n
@@ -95,7 +114,8 @@ def main():
     if twist_cfg is None:
         if args.heading_hold or args.gait_trace or args.speed is not None or args.yaw_rate is not None:
             parser.error("Velocity and gait options apply only to walking tasks")
-        cfg.events["reset"].params["near_stance_fraction"] = 0.0
+        if motion_cfg is None:
+            cfg.events["reset"].params["near_stance_fraction"] = 0.0
     else:
         args.speed = 0.10 if args.speed is None else args.speed
         args.yaw_rate = 0.2 if args.yaw_rate is None else args.yaw_rate
@@ -123,6 +143,18 @@ def main():
         runner.load(args.checkpoint, load_cfg={"actor": True})
         policy = runner.get_inference_policy(device=env.device)
         args.output.mkdir(parents=True, exist_ok=True)
+        if motion_cfg is not None:
+            import numpy as np
+
+            from thing_learns_to_walk.tasks.dance.evaluation import evaluate_tracking
+
+            results, arrays = evaluate_tracking(env, wrapper, policy, args.seconds)
+            np.savez_compressed(args.output / "tracking-trace.npz", **arrays)
+            (args.output / "evaluation.json").write_text(json.dumps(results, indent=2) + "\n")
+            args.motion_file = str(motion_cfg.motion_file)
+            write_evaluation_config(args)
+            print(json.dumps(results), flush=True)
+            return
         if twist_cfg is None:
             from thing_learns_to_walk.tasks.get_up.evaluation import evaluate_recovery
 

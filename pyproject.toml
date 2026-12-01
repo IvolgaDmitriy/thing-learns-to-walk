@@ -30,6 +30,7 @@ walk-list = "thing_learns_to_walk.scripts.list_envs:main"
 walk-train = "thing_learns_to_walk.scripts.train:main"
 walk-play = "thing_learns_to_walk.scripts.play:main"
 walk-evaluate = "thing_learns_to_walk.scripts.evaluate:main"
+walk-dance = "thing_learns_to_walk.scripts.dance:main"
 
 [dependency-groups]
 dev = ["pytest>=9,<10", "ruff>=0.15,<1"]

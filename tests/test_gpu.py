@@ -1,4 +1,4 @@
-"""Optional native checkpoint round trips and inference on both CUDA devices."""
+"""Native checkpoint round trips and both-hand inference with CUDA physics."""
 
 from dataclasses import asdict
 
@@ -16,10 +16,11 @@ pytestmark = pytest.mark.gpu
 
 
 @pytest.mark.parametrize(
-    ("name", "actor_size", "critic_size"), [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295)]
+    ("name", "actor_size", "critic_size"),
+    [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295), ("Dance", 584, 367)],
 )
 @pytest.mark.parametrize("hand", ["right", "left"])
-def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tmp_path):
+def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tmp_path, request):
     if not torch.cuda.is_available():
         pytest.skip("Torch CUDA unavailable")
     wp.init()
@@ -27,6 +28,9 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
         pytest.skip("Warp CUDA unavailable")
     task = f"WujiHand2-{name}"
     right_cfg = load_env_cfg(task, play=True)
+    if "motion" in right_cfg.commands:
+        right_cfg.commands["motion"].motion_file = str(request.getfixturevalue("dance_motion_file"))
+        right_cfg.commands["motion"].debug_vis = False
     right_cfg.scene.num_envs = 4
     if "twist" in right_cfg.commands:
         right_cfg.commands["twist"].debug_vis = False
@@ -52,6 +56,12 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
         assert env.sim.model.body_mass.is_cuda
         assert env.sim.wp_data.qpos.device.is_cuda
         assert env.sim.wp_model.body_mass.device.is_cuda
+        if name == "Dance":
+            gains = env.sim.model.actuator_gainprm[..., 0]
+            bias = env.sim.model.actuator_biasprm
+            torch.testing.assert_close(gains, torch.ones_like(gains), rtol=0, atol=0)
+            torch.testing.assert_close(bias[..., 1], -torch.ones_like(gains), rtol=0, atol=0)
+            torch.testing.assert_close(bias[..., 2], torch.full_like(gains, -0.03), rtol=0, atol=0)
         if "twist" in right_cfg.commands:
             env.command_manager.get_term("twist").set_command(0.04)
         with torch.inference_mode():
@@ -59,11 +69,18 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
             assert obs["actor"].shape == (4, actor_size)
             assert obs["critic"].shape == (4, critic_size)
             for _ in range(100):
+                motion = env.command_manager.get_term("motion") if name == "Dance" else None
+                phase = motion.time_steps.clone() if motion is not None else None
                 actions = policy(obs)
                 assert actions.shape == (4, 20) and torch.isfinite(actions).all()
-                obs, reward, _, _ = wrapped.step(actions)
+                obs, reward, done, _ = wrapped.step(actions)
                 assert torch.isfinite(reward).all()
                 assert all(torch.isfinite(value).all() for value in obs.values())
+                if motion is not None:
+                    active = ~done.bool()
+                    expected = (phase + 1) % motion.motion.time_step_total
+                    torch.testing.assert_close(motion.time_steps[active], expected[active])
+                    assert (motion.time_steps[~active] == 0).all()
         for key, value in runner.alg.get_policy().state_dict().items():
             torch.testing.assert_close(value, before[key], atol=0, rtol=0)
     finally:

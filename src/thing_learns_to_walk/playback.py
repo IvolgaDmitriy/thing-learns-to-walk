@@ -3,7 +3,7 @@
 import copy
 from functools import partial
 
-from .hand_adapter import ACTOR_TERMS, AdaptedHandPolicy, HandAdapter, HandSide
+from .hand_adapter import ACTOR_TERMS, DANCE_ACTOR_TERMS, AdaptedHandPolicy, HandAdapter, HandSide
 from .policy import policy_interface, validate_interface
 from .runner import HandOnPolicyRunner
 from .tasks.baseline.locomotion import mirror_root
@@ -56,8 +56,12 @@ class HandPlaybackRunner(HandOnPolicyRunner):
         expected = play_env_cfg(right_cfg, physical_cfg.hand_side)
         validate_interface(policy_interface(expected), policy_interface(physical_cfg))
         actor = right_cfg.observations["actor"]
-        if tuple(actor.terms) != ACTOR_TERMS or actor.history_length != 8 or not actor.flatten_history_dim:
-            raise ValueError("Hand playback requires the canonical term-major actor history")
+        self.actor_profile = "dance" if right_cfg.policy_variant == "dance" else "walking"
+        terms = DANCE_ACTOR_TERMS if self.actor_profile == "dance" else ACTOR_TERMS
+        history = 4 if self.actor_profile == "dance" else 8
+        if tuple(actor.terms) != terms or actor.history_length != history or not actor.flatten_history_dim:
+            raise ValueError("Hand playback requires the task's canonical term-major actor history")
+        self.actor_history_length = history
         super().__init__(env, train_cfg, device=device)
         # The physical left model is checked above. Checkpoint weights must still
         # match the full right interface, including its assets, stance and timing.
@@ -68,7 +72,9 @@ class HandPlaybackRunner(HandOnPolicyRunner):
 
     def get_inference_policy(self, device=None):
         actor = super().get_inference_policy(device=device)
-        adapter = HandAdapter(self.env.unwrapped.cfg.hand_side).to(device or self.device)
+        adapter = HandAdapter(self.env.unwrapped.cfg.hand_side, self.actor_history_length, self.actor_profile).to(
+            device or self.device
+        )
         frozen = AdaptedHandPolicy(actor.as_jit(), adapter)
 
         def policy(observations):

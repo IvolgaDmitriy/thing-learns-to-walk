@@ -1,9 +1,23 @@
 # SPDX-License-Identifier: MIT
 """Viser camera and ground grid at the scale of a walking hand."""
 
+import socket
 from dataclasses import replace
 
 from mjlab.viewer import ViserPlayViewer
+
+
+def check_viser_listener(host):
+    """Fail before Viser's background startup wait if sockets are unavailable."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as listener:
+            listener.bind((host, 0))
+    except OSError as exc:
+        raise RuntimeError(
+            f"Cannot open the Viser listener on {host}: {exc}. "
+            "Allow local listening sockets or use --viewer none with --steps."
+        ) from exc
 
 
 class HandVelocityViewer(ViserPlayViewer):

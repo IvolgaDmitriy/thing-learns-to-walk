@@ -21,6 +21,7 @@ class State(StrEnum):
     PREPARE = "prepare"
     READY = "ready"
     POLICY = "policy"
+    SWITCH = "switch"
 
 
 class Controller:
@@ -32,31 +33,42 @@ class Controller:
         self.steps = 0
         self.phase = 0
         self.pending_index = None
+        self.transition_index = None
 
     @property
     def policy(self):
         return self.policies[self.index]
 
-    def request_flat(self):
-        candidate = (self.index + 1) % len(self.policies)
-        source, target = self.policy, self.policies[candidate]
-        if source.task != "WujiHand2-GetUp" or target.task != "WujiHand2-Flat":
+    def find_policy(self, task):
+        for offset in range(1, len(self.policies) + 1):
+            candidate = (self.index + offset) % len(self.policies)
+            if self.policies[candidate].task == task:
+                return candidate
+        return None
+
+    def request_policy(self, task):
+        if self.policy.task == task:
             return
+        candidate = self.find_policy(task)
+        if candidate is None or candidate == self.index:
+            return
+        source, target = self.policy, self.policies[candidate]
         fields = ("hand", "joint_order", "period_s", "drive_period_s", "cutoff_hz", "imu_to_palm")
         compatible = all(np.array_equal(source.config[key], target.config[key]) for key in fields)
         compatible &= all(
-            np.array_equal(getattr(source, key), getattr(target, key))
-            for key in ("gains", "lower", "upper", "speed", "effort")
+            np.array_equal(getattr(source, key), getattr(target, key)) for key in ("lower", "upper", "speed", "effort")
         )
         if not compatible:
-            print("GetUp -> Flat rejected: physical control profiles differ; GetUp remains active", flush=True)
+            print(f"{source.task} -> {target.task} rejected: physical control profiles differ", flush=True)
             return
         self.pending_index = candidate
 
     def tick(self, controls):
         event = controls.event
+        selection = {"previous": "WujiHand2-GetUp", "next": "WujiHand2-Flat", "dance": "WujiHand2-Dance"}
         if event == "stop":
             self.pending_index = None
+            self.transition_index = None
             if self.state != State.ZERO_TORQUE:
                 self.hand.zero_torque()
             self.state = State.ZERO_TORQUE
@@ -64,8 +76,12 @@ class Controller:
             self.hand.send_zero()
             return
         if self.state == State.ZERO_TORQUE:
-            if event in ("previous", "next"):
-                self.index = (self.index + (1 if event == "next" else -1)) % len(self.policies)
+            if event in selection:
+                candidate = self.find_policy(selection[event])
+                if candidate is not None:
+                    self.index = candidate
+                elif event in ("previous", "next"):
+                    self.index = (self.index + (1 if event == "next" else -1)) % len(self.policies)
             if event != "prepare":
                 self.hand.read()
                 self.hand.send_zero()
@@ -74,6 +90,18 @@ class Controller:
         policy = self.policy
         q, gravity, gyro = self.hand.read()
         dt = policy.config["drive_period_s"]
+        if self.state == State.SWITCH:
+            if self.phase == 0 and self.hand.policy_transition_done():
+                self.index = self.transition_index
+                self.transition_index = None
+                policy = self.policy
+                policy.reset(self.output)
+                self.state = State.POLICY
+                event = ""
+            else:
+                self.phase = (self.phase + 1) % round(policy.config["period_s"] / dt)
+                self.hand.send(self.output)
+                return
         if self.state == State.ZERO_TORQUE:
             if (q < policy.lower).any() or (q > policy.upper).any():
                 raise ValueError("Measured pose outside policy joint limits")
@@ -87,31 +115,51 @@ class Controller:
 
         if self.state == State.PREPARE:
             self.prepare_ticks += 1
-            self.output += (policy.nominal - self.output).clip(-dt * policy.speed, dt * policy.speed)
-            if np.allclose(self.output, policy.nominal, atol=1e-5) and np.max(np.abs(q - policy.nominal)) < 0.12:
+            self.output += (policy.prepare_target - self.output).clip(-dt * policy.speed, dt * policy.speed)
+            if (
+                np.allclose(self.output, policy.prepare_target, atol=1e-5)
+                and np.max(np.abs(q - policy.prepare_target)) < 0.12
+            ):
                 self.state = State.READY
             elif self.prepare_ticks * dt > 5:
                 raise TimeoutError("Hand did not reach the policy starting pose")
         elif self.state == State.READY and event == "run":
-            if policy.requires_nominal_start and np.max(np.abs(q - policy.nominal)) >= 0.12:
+            if policy.requires_nominal_start and np.max(np.abs(q - policy.prepare_target)) >= 0.12:
                 raise ValueError("Measured hand moved outside the ready pose")
-            policy.reset(q)
-            self.hand.activate_policy(policy, q)
-            self.output = q.copy()
+            seed = self.output.copy() if policy.needs_joint_velocity else q.copy()
+            if policy.needs_joint_velocity and self.hand.joint_velocity is None:
+                raise ValueError("Dance requires measured joint velocities")
+            policy.reset(seed)
+            self.hand.activate_policy(policy, seed)
+            self.output = seed
             self.phase = 0
             self.state = State.POLICY
 
         if self.state == State.POLICY:
-            if event == "next":
-                self.request_flat()
+            if event in selection:
+                self.request_policy(selection[event])
             if self.phase == 0:
                 if self.pending_index is not None:
+                    target = self.policies[self.pending_index]
+                    if target.needs_joint_velocity and self.hand.joint_velocity is None:
+                        raise ValueError("Dance requires measured joint velocities")
+                    if not np.array_equal(policy.gains, target.gains):
+                        self.hand.begin_policy_transition(target, self.output)
+                        self.transition_index = self.pending_index
+                        self.pending_index = None
+                        self.state = State.SWITCH
+                        self.phase = (self.phase + 1) % round(policy.config["period_s"] / dt)
+                        self.hand.send(self.output)
+                        return
                     self.index = self.pending_index
                     self.pending_index = None
                     policy = self.policy
-                    policy.reset(q)
+                    policy.reset(self.output)
                     # Keep the filtered command and existing PD preload intact.
-                policy.step(q, gravity, gyro, controls.sticks)
+                if policy.needs_joint_velocity:
+                    policy.step(q, gravity, gyro, controls.sticks, joint_velocities=self.hand.joint_velocity)
+                else:
+                    policy.step(q, gravity, gyro, controls.sticks)
                 self.steps += 1
             self.phase = (self.phase + 1) % round(policy.config["period_s"] / dt)
             alpha = -math.expm1(-2 * math.pi * policy.config["cutoff_hz"] * dt)

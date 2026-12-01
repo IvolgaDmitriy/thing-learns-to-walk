@@ -18,11 +18,12 @@ def test_supported_tasks_are_registered():
         "WujiHand2-Baseline",
         "WujiHand2-Flat",
         "WujiHand2-GetUp",
+        "WujiHand2-Dance",
     }
 
 
 def test_flat_reset_preload_is_an_explicit_policy_compatibility_boundary():
-    interfaces = {name: policy_interface(load_env_cfg(name)) for name in TASKS}
+    interfaces = {name: policy_interface(load_env_cfg(name)) for name in ("WujiHand2-Baseline", "WujiHand2-Flat")}
     flat = interfaces["WujiHand2-Flat"]
     with pytest.raises(ValueError, match="actuators"):
         validate_interface(flat, interfaces["WujiHand2-Baseline"])
@@ -32,9 +33,17 @@ def test_flat_reset_preload_is_an_explicit_policy_compatibility_boundary():
 
 
 @pytest.mark.parametrize("task", TASKS)
-def test_training_and_play_share_policy_interface(task):
+def test_training_and_play_share_policy_interface(task, dance_reference):
     train = load_env_cfg(task)
     play = load_env_cfg(task, play=True)
+    if task == "WujiHand2-Dance":
+        from thing_learns_to_walk.hand_adapter import DANCE_ACTOR_TERMS
+
+        train.commands["motion"].motion_file = play.commands["motion"].motion_file = str(dance_reference)
+        validate_interface(policy_interface(train), policy_interface(play))
+        assert list(train.observations["actor"].terms) == list(DANCE_ACTOR_TERMS)
+        assert train.observations["actor"].history_length == 4
+        return
     validate_interface(policy_interface(train), policy_interface(play))
     expected = ["joint_pos", "gravity", "angular_velocity", "last_action", "command"]
     if task != "WujiHand2-GetUp":
@@ -47,10 +56,12 @@ def test_training_and_play_share_policy_interface(task):
 
 
 @pytest.mark.parametrize("task", TASKS)
-def test_task_factories_train_only_right_and_playback_selects_physical_hand(task):
+def test_task_factories_train_only_right_and_playback_selects_physical_hand(task, dance_reference):
     with pytest.raises(TypeError, match="hand_side"):
         TASKS[task](num_envs=1, hand_side="left")
     right = TASKS[task](num_envs=1, play=True)
+    if task == "WujiHand2-Dance":
+        right.commands["motion"].motion_file = str(dance_reference)
     before = policy_interface(right)
     left = play_env_cfg(right, "left")
     assert right.hand_side == "right" and left.hand_side == "left"

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from fcntl import ioctl
 
 # Linux input-event-codes.h. joydev indices vary with the HID driver.
-LX, LY, RX, HAT_X = 0, 1, 3, 16
+LX, LY, RX, HAT_X, HAT_Y = 0, 1, 3, 16, 17
 CROSS, CIRCLE, TRIANGLE, L1, R1 = 0x130, 0x131, 0x133, 0x136, 0x137
 EVENT = struct.Struct("=IhBB")
 
@@ -28,7 +28,9 @@ class Gamepad:
         ioctl(self.file, 0x84006A34, buttons)
         self.axes = list(axes[: ioctl_count(self.file, 0x80016A11)])
         self.buttons = struct.unpack("=512H", buttons)[: ioctl_count(self.file, 0x80016A12)]
-        if not {LX, LY, RX, HAT_X} <= set(self.axes) or not {CROSS, CIRCLE, TRIANGLE, L1, R1} <= set(self.buttons):
+        if not {LX, LY, RX, HAT_X, HAT_Y} <= set(self.axes) or not {CROSS, CIRCLE, TRIANGLE, L1, R1} <= set(
+            self.buttons
+        ):
             raise ValueError("Expected a Linux DualShock-compatible gamepad")
         self.values = {}
         self.held = set()
@@ -54,6 +56,8 @@ class Gamepad:
                 self.values[code] = value
                 if code == HAT_X and value and not previous and not initial and event != "stop":
                     event = "next" if value > 0 else "previous"
+                elif code == HAT_Y and value > 0 and previous <= 0 and not initial and event != "stop":
+                    event = "dance"
             elif kind & 1:
                 code = self.buttons[index]
                 rising = value and code not in self.held and not initial

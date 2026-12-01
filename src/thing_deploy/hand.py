@@ -2,7 +2,8 @@
 
 import time
 from collections import deque
-from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, suppress
 from functools import lru_cache
 from threading import Lock
 
@@ -71,6 +72,10 @@ class WujiHand:
         self.previous_imu_us = None
         self.enabled = False
         self.zero_torque_active = False
+        self.joint_velocity = None
+        self.profile_future = None
+        self.profile_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hand-profile")
+        stack.callback(self.profile_pool.shutdown, wait=True)
         hand.disable()
         for key, topic in (
             ("joint", hand.joint_states()),
@@ -148,12 +153,15 @@ class WujiHand:
             states = [(j.nid, int(j.status_word.ext_state)) for j in diagnostics if j.status_word.ext_state != 2]
             raise RuntimeError(f"Joints no longer enabled: (NID, state)={states}")
         positions = np.full(20, np.nan)
+        velocities = np.full(20, np.nan)
         for joint in samples["joint"][1].joints:
             index = self.hand.nid_to_joint_index(joint.nid)
             if not 0 <= index < 20 or np.isfinite(positions[index]):
                 raise ValueError("Invalid or duplicate Wuji joint")
             positions[index] = joint.position
+            velocities[index] = getattr(joint, "velocity", np.nan)
         positions = vector(positions, 20)
+        self.joint_velocity = velocities.astype(np.float32) if np.isfinite(velocities).all() else None
         if self.imu_filter is not None:
             if filtered is None:
                 raise TimeoutError("Waiting for stationary gravity EKF initialization")
@@ -197,6 +205,7 @@ class WujiHand:
         measured = np.array([(g.kp, g.kd) for g in readback])
         if not np.allclose(measured, gains, rtol=1e-4, atol=1e-6):
             raise RuntimeError("MIT V2 gain readback differs")
+        self.active_gains = np.asarray(gains).copy()
 
     def _no_feedforward(self):
         from wuji_sdk import FeedForwardMode
@@ -212,6 +221,7 @@ class WujiHand:
         self.hand.effort_limit().set(caps.tolist())
         if not np.allclose(vector(self.hand.effort_limit().get(), 20), caps, rtol=1e-4, atol=1e-6):
             raise RuntimeError("Device effort limit readback differs")
+        self.active_effort_caps = caps.copy()
 
     def _start_motors(self):
         started = time.monotonic()
@@ -264,15 +274,46 @@ class WujiHand:
         self.send(positions)
         self._set_gains(policy.gains)
 
+    def begin_policy_transition(self, policy, positions):
+        if not self.enabled or self.zero_torque_active or self.profile_future is not None:
+            raise RuntimeError("Cannot start a second or inactive policy transition")
+        self.send(positions)
+
+        def configure():
+            caps = getattr(self, "active_effort_caps", None)
+            if caps is None or np.any(caps > policy.effort):
+                self._cap_effort(policy)
+            self._set_gains(policy.gains)
+
+        self.profile_future = self.profile_pool.submit(configure)
+
+    def policy_transition_done(self):
+        if self.profile_future is None:
+            return True
+        if not self.profile_future.done():
+            return False
+        self.profile_future.result()
+        self.profile_future = None
+        return True
+
     def send(self, targets):
         if not self.enabled or self.zero_torque_active:
             raise RuntimeError("Position command requested outside active control")
         self.publisher.send([self.command(float(q), 0.0, 0.0) for q in vector(targets, 20)])
 
     def disable(self):
-        self.hand.disable()
-        self.enabled = False
-        self.zero_torque_active = False
+        try:
+            self.hand.disable()
+        finally:
+            self.enabled = False
+            self.zero_torque_active = False
+            future = getattr(self, "profile_future", None)
+            self.profile_future = None
+            if future is not None:
+                future.cancel()
+                # Finish the pending write before zero_torque/shutdown clear gains.
+                with suppress(Exception):
+                    future.result()
         if self.imu_filter is None:
             self.gravity = self.last_imu = None
 
@@ -290,6 +331,8 @@ class DryHand:
         self.enabled = False
         self.sent = 0
         self.zero_sent = 0
+        self.joint_velocity = np.zeros(20, dtype=np.float32)
+        self.pending_policy = None
         self.prepare_gains = np.tile(prepare_gains, (20, 1))
         # In the settled stance V is level, so gravity in palm is R_offset * -Z.
         w, x, y, z = policy.config["stance_frame_offset_wxyz"]
@@ -309,10 +352,23 @@ class DryHand:
             raise RuntimeError("Prepare the hand before activating policy gains")
         self.gains = policy.gains.copy()
 
+    def begin_policy_transition(self, policy, positions):
+        if not self.enabled or self.zero_torque_active or self.pending_policy is not None:
+            raise RuntimeError("Cannot start a second or inactive policy transition")
+        self.pending_policy = policy
+
+    def policy_transition_done(self):
+        if self.pending_policy is not None:
+            self.gains = self.pending_policy.gains.copy()
+            self.pending_policy = None
+        return True
+
     def zero_torque(self):
         self.enabled = True
         self.zero_torque_active = True
         self.gains = np.zeros((20, 2))
+        self.pending_policy = None
+        self.joint_velocity = np.zeros(20, dtype=np.float32)
 
     def send_zero(self):
         if not self.enabled or not self.zero_torque_active:
@@ -322,10 +378,13 @@ class DryHand:
     def send(self, targets):
         if not self.enabled or self.zero_torque_active:
             raise RuntimeError("Position command requested outside active control")
-        self.q = vector(targets, 20).copy()
+        target = vector(targets, 20).copy()
+        self.joint_velocity = (target - self.q) / 0.005
+        self.q = target
         self.sent += 1
 
     def disable(self):
         self.enabled = False
         self.zero_torque_active = False
         self.gains = np.zeros((20, 2))
+        self.pending_policy = None

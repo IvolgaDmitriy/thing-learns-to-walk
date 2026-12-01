@@ -27,11 +27,20 @@ def vector(value, size):
 class VelocityPolicy:
     task = "WujiHand2-Flat"
     requires_nominal_start = True
+    needs_joint_velocity = False
+    velocity_commands = True
+    actor_terms = TERMS
+    history_length = 8
+    observation_size = 392
 
-    def __init__(self, model: bytes, config):
+    def __init__(self, model: bytes, config, directory=None):
         if config["task"] != self.task:
             raise ValueError("Unsupported deployment controller or task")
-        if config["joint_order"] != JOINTS or tuple(config["observation_order"]) != TERMS or config["history"] != 8:
+        if (
+            config["joint_order"] != JOINTS
+            or tuple(config["observation_order"]) != self.actor_terms
+            or config["history"] != self.history_length
+        ):
             raise ValueError("Incompatible joint or observation layout")
         if config["hand"] not in ("left", "right") or config["period_s"] != 0.02 or config["drive_period_s"] != 0.005:
             raise ValueError("Incompatible hand or control timing")
@@ -41,7 +50,7 @@ class VelocityPolicy:
         if self.session.get_modelmeta().custom_metadata_map.get("config_sha256") != digest_config(config):
             raise ValueError("The deployment YAML and ONNX do not match")
         for nodes, name, size in (
-            (self.session.get_inputs(), "observation", 392),
+            (self.session.get_inputs(), "observation", self.observation_size),
             (self.session.get_outputs(), "action", 20),
         ):
             if len(nodes) != 1 or (nodes[0].name, nodes[0].shape, nodes[0].type) != (name, [1, size], "tensor(float)"):
@@ -50,7 +59,7 @@ class VelocityPolicy:
         self.command_limits = vector(config["command_limits"], 3)
         invalid_commands = (
             np.any(self.command_limits <= 0) or config["max_linear_speed"] <= 0
-            if self.requires_nominal_start
+            if self.velocity_commands
             else np.any(self.command_limits != 0) or config["max_linear_speed"] != 0
         )
         if invalid_commands or min(config["action_scale"], config["cutoff_hz"]) <= 0:
@@ -73,6 +82,10 @@ class VelocityPolicy:
             raise ValueError("Nominal pose outside joint limits")
         self.reset()
 
+    @property
+    def prepare_target(self):
+        return self.nominal
+
     def reset(self, positions=None):
         self.history = deque(maxlen=self.config["history"])
         self.previous = np.zeros(20, dtype=np.float32)
@@ -92,6 +105,9 @@ class VelocityPolicy:
             self.previous,
             command,
         )
+        return self.infer(sample)
+
+    def infer(self, sample):
         if not self.history:
             self.history.extend([sample] * self.history.maxlen)
         else:
@@ -106,6 +122,7 @@ class VelocityPolicy:
 class RecoveryPolicy(VelocityPolicy):
     task = "WujiHand2-GetUp"
     requires_nominal_start = False
+    velocity_commands = False
 
     def reset(self, positions=None):
         super().reset()
@@ -121,9 +138,13 @@ CONTROLLERS = {"flat_velocity_v1": VelocityPolicy, "getup_position_v1": Recovery
 def load_policy(path: Path):
     config = yaml.safe_load(path.read_text())
     controller = CONTROLLERS.get(config["controller"])
+    if config["controller"] == "dance_tracking_v1":
+        from .dance_policy import DancePolicy
+
+        controller = DancePolicy
     if controller is None:
         raise ValueError(f"Unsupported deployment controller: {config['controller']}")
     model = path.with_name("policy.onnx").read_bytes()
     if hashlib.sha256(model).hexdigest() != config.pop("onnx_sha256"):
         raise ValueError("The deployment YAML and ONNX do not match")
-    return controller(model, config)
+    return controller(model, config, directory=path.parent)

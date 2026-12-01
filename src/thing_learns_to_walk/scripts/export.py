@@ -14,7 +14,7 @@ from rsl_rl.utils import resolve_callable
 from tensordict import TensorDict
 
 from thing_deploy.policy import JOINTS, TERMS, digest_config, load_policy
-from thing_learns_to_walk.hand_adapter import AdaptedHandPolicy, HandAdapter
+from thing_learns_to_walk.hand_adapter import DANCE_ACTOR_TERMS, AdaptedHandPolicy, HandAdapter
 from thing_learns_to_walk.playback import play_env_cfg
 from thing_learns_to_walk.policy import checkpoint_interface, file_sha256, policy_interface, validate_interface
 from thing_learns_to_walk.tasks import TASKS
@@ -57,16 +57,108 @@ def load_export_settings(checkpoint, cfg, agent):
             twist.limits = tuple(map(float, saved["commands"]["twist"]["limits"]))
             twist.max_linear_speed = float(saved["commands"]["twist"]["max_linear_speed"])
             twist.validate()
+        if "motion" in cfg.commands:
+            archived = checkpoint.parent / "motion/reference.npz"
+            cfg.commands["motion"].motion_file = str(
+                archived if archived.is_file() else saved["commands"]["motion"]["motion_file"]
+            )
+            drive = cfg.scene.entities["robot"].articulation.actuators[0]
+            recorded_drive = saved["scene"]["entities"]["robot"]["articulation"]["actuators"][0]
+            for name in ("kp", "kd", "cutoff_hz"):
+                value = float(recorded_drive[name])
+                if not np.isfinite(value) or value < 0 or (name != "kd" and value == 0):
+                    raise ValueError("Invalid saved dance drive settings")
+                setattr(drive, name, value)
+
+
+def export_dance_assets(bundle, cfg, model, config):
+    from thing_deploy.dance_policy import PalmKinematics
+    from thing_learns_to_walk.tasks.dance.motion import read_reference
+
+    motion_file = Path(cfg.commands["motion"].motion_file)
+    body_names = [model.body(index).name for index in range(1, model.nbody)]
+    joint_ids = [model.joint(name).id for name in JOINTS]
+    arrays = read_reference(motion_file, JOINTS, body_names, model.jnt_range[joint_ids], config["period_s"])
+    right_model = cfg.scene.entities["robot"].spec_fn().compile()
+    right_data = mujoco.MjData(right_model)
+    qadr = [int(right_model.joint(name).qposadr[0]) for name in JOINTS]
+    tips = [right_model.site(f"right_finger{finger}_tip").id for finger in range(1, 6)]
+    for frame in np.unique(np.linspace(0, len(arrays["joint_pos"]) - 1, 9, dtype=int)):
+        right_data.qpos[:3] = arrays["body_pos_w"][frame, 0]
+        right_data.qpos[3:7] = arrays["body_quat_w"][frame, 0]
+        right_data.qpos[qadr] = arrays["joint_pos"][frame]
+        mujoco.mj_kinematics(right_model, right_data)
+        np.testing.assert_allclose(right_data.xpos[1:], arrays["body_pos_w"][frame], atol=2e-5, rtol=0)
+        np.testing.assert_allclose(right_data.site_xpos[tips], arrays["tip_pos_w"][frame], atol=2e-5, rtol=0)
+    kinematics_file = bundle / "kinematics.npz"
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    palm = model.body("right_palm_link").id
+    palm_rotation = data.xmat[palm].reshape(3, 3)
+    physical_tips = [model.site(f"right_finger{finger}_tip").id for finger in range(1, 6)]
+    if not np.all(model.jnt_type[joint_ids] == mujoco.mjtJoint.mjJNT_HINGE):
+        raise ValueError("Dance FK requires 20 hinge joints")
+    for finger in range(5):
+        chain = [int(model.jnt_bodyid[j]) for j in joint_ids[4 * finger : 4 * finger + 4]]
+        for parent, child in zip([palm, *chain], [*chain, int(model.site_bodyid[physical_tips[finger]])], strict=True):
+            while child and child != parent:
+                child = int(model.body_parentid[child])
+            if child != parent:
+                raise ValueError("Dance FK requires independent serial finger chains")
+    np.savez_compressed(
+        kinematics_file,
+        axes=(data.xaxis[joint_ids] @ palm_rotation).reshape(5, 4, 3),
+        anchors=((data.xanchor[joint_ids] - data.xpos[palm]) @ palm_rotation).reshape(5, 4, 3),
+        home=model.qpos0[model.jnt_qposadr[joint_ids]].reshape(5, 4),
+        tips=(data.site_xpos[physical_tips] - data.xpos[palm]) @ palm_rotation,
+    )
+    kinematics = PalmKinematics(kinematics_file)
+    for frame in np.unique(np.linspace(0, len(arrays["joint_pos"]) - 1, 25, dtype=int)):
+        q = arrays["joint_pos"][frame].astype(np.float32)
+        data.qpos[model.jnt_qposadr[joint_ids]] = q
+        mujoco.mj_kinematics(model, data)
+        expected = (data.site_xpos[physical_tips] - data.xpos[palm]) @ data.xmat[palm].reshape(3, 3)
+        np.testing.assert_allclose(kinematics.positions(q), expected, atol=1e-8, rtol=0)
+    quaternions = arrays["body_quat_w"][:, 0].copy()
+    if config["hand"] == "left":
+        quaternions *= [1, -1, 1, -1]
+    gravity = []
+    rotation = np.empty(9)
+    for quat in quaternions:
+        mujoco.mju_quat2Mat(rotation, quat)
+        gravity.append(rotation.reshape(3, 3).T @ [0, 0, -1])
+    motion_path = bundle / "motion.npz"
+    np.savez_compressed(
+        motion_path,
+        joint_pos=arrays["joint_pos"],
+        joint_vel=arrays["joint_vel"],
+        gravity=np.asarray(gravity),
+        tips=np.asarray([kinematics.positions(q) for q in arrays["joint_pos"]]),
+    )
+    config["kinematics"] = {
+        "file": kinematics_file.name,
+        "sha256": file_sha256(kinematics_file),
+        "source_mujoco_version": mujoco.__version__,
+        "scheme": "space_hinge_poe_v1",
+    }
+    config["motion"] = {
+        "file": motion_path.name,
+        "sha256": file_sha256(motion_path),
+        "source_sha256": file_sha256(motion_file),
+        "frames": len(quaternions),
+        "fps": 1 / config["period_s"],
+    }
 
 
 def export(task, checkpoint, output, hand):
-    if task not in ("WujiHand2-Flat", "WujiHand2-GetUp"):
-        raise ValueError("Export supports Flat and GetUp")
+    if task not in ("WujiHand2-Flat", "WujiHand2-GetUp", "WujiHand2-Dance"):
+        raise ValueError("Export supports Flat, GetUp and Dance")
     cfg = TASKS[task](num_envs=1, play=True)
     agent = load_rl_cfg(task)
     load_export_settings(checkpoint, cfg, agent)
     configure_checkpoint_actor(cfg, agent, checkpoint)
-    obs = torch.zeros(1, 392)
+    dancing = cfg.policy_variant == "dance"
+    obs = torch.zeros(1, 584 if dancing else 392)
     actor_cfg = agent.actor
     actor = resolve_callable(actor_cfg.class_name)(
         TensorDict({"actor": obs}, batch_size=[1]),
@@ -82,30 +174,43 @@ def export(task, checkpoint, output, hand):
     interface = policy_interface(cfg, actor)
     validate_interface(interface, checkpoint_interface(checkpoint, state))
     actor.load_state_dict(state["actor_state_dict"], strict=True)
-    if tuple(interface["actor_term_order"]) != TERMS or interface["joint_order"] != JOINTS or agent.clip_actions != 1:
+    expected_terms = DANCE_ACTOR_TERMS if dancing else TERMS
+    if (
+        tuple(interface["actor_term_order"]) != expected_terms
+        or interface["joint_order"] != JOINTS
+        or agent.clip_actions != 1
+    ):
         raise ValueError("Unsupported actor interface")
     physical = play_env_cfg(cfg, hand)
     robot = physical.scene.entities["robot"]
-    model = robot.spec_fn().compile()
+    spec = robot.spec_fn()
+    drive = robot.articulation.actuators[0]
+    if dancing:
+        # Match DancePositionActuator.edit_spec, which runs after the model factory.
+        for actuator in spec.actuators:
+            actuator.gainprm[0] = drive.kp
+            actuator.biasprm[1:3] = (-drive.kp, -drive.kd)
+    model = spec.compile()
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     palm = data.body("right_palm_link").xmat.reshape(3, 3)
     imu = data.site("right_wrist_imu_frame").xmat.reshape(3, 3)
     joints = [model.joint(name) for name in JOINTS]
-    drive = robot.articulation.actuators[0]
     if not np.allclose(model.actuator_gear, np.tile([1, 0, 0, 0, 0, 0], (20, 1))):
         raise ValueError("Deployment requires direct joint transmissions for physical PD gains")
     kp, kd = model.actuator_gainprm[:, 0], -model.actuator_biasprm[:, 2]
     if not np.allclose(model.actuator_biasprm[:, 1], -kp) or np.any(kp <= 0) or np.any(kd < 0):
         raise ValueError("Expected positive joint-space position PD gains")
     config = {
-        "controller": "flat_velocity_v1" if cfg.policy_variant == "flat" else "getup_position_v1",
+        "controller": {"flat": "flat_velocity_v1", "get_up": "getup_position_v1", "dance": "dance_tracking_v1"}[
+            cfg.policy_variant
+        ],
         "task": task,
         "hand": hand,
         "checkpoint": checkpoint.name,
         "checkpoint_sha256": file_sha256(checkpoint),
         "joint_order": JOINTS,
-        "observation_order": list(TERMS),
+        "observation_order": list(expected_terms),
         "history": interface["history_length"],
         "action_scale": interface["actions"]["scale"],
         "period_s": interface["physics_dt"] * interface["decimation"],
@@ -124,13 +229,17 @@ def export(task, checkpoint, output, hand):
         "imu_to_palm": (palm.T @ imu).tolist(),
         "stance_frame_offset_wxyz": list(physical.stance_frame_offset),
     }
-    frozen = AdaptedHandPolicy(actor.as_jit(), HandAdapter(hand))
+    profile = "dance" if dancing else "walking"
+    adapter = HandAdapter(hand, interface["history_length"], profile)
+    frozen = AdaptedHandPolicy(actor.as_jit(), adapter)
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         raise FileExistsError(f"Choose a new bundle directory: {output}")
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         bundle = Path(temp) / "bundle"
         bundle.mkdir()
+        if dancing:
+            export_dance_assets(bundle, cfg, model, config)
         path = bundle / "policy.onnx"
         torch.onnx.export(
             frozen,
@@ -150,10 +259,14 @@ def export(task, checkpoint, output, hand):
         manifest.write_text(yaml.safe_dump(config, sort_keys=False))
         runtime = load_policy(manifest)
         generator = torch.Generator().manual_seed(42)
-        for sample in (obs, torch.randn(1, 392, generator=generator), torch.randn(1, 392, generator=generator) * 0.1):
+        for sample in (
+            obs,
+            torch.randn(obs.shape, generator=generator),
+            torch.randn(obs.shape, generator=generator) * 0.1,
+        ):
             result = runtime.session.run(["action"], {"observation": sample.numpy()})[0]
             with torch.inference_mode():
-                raw = HandAdapter(hand).observations_to_policy(sample)
+                raw = adapter.observations_to_policy(sample)
                 reference = actor.eval()(TensorDict({"actor": raw}, batch_size=[1])).numpy()
             np.testing.assert_allclose(result, reference, atol=2e-5, rtol=2e-5)
         bundle.rename(output)
@@ -162,7 +275,7 @@ def export(task, checkpoint, output, hand):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=["WujiHand2-Flat", "WujiHand2-GetUp"])
+    parser.add_argument("task", choices=["WujiHand2-Flat", "WujiHand2-GetUp", "WujiHand2-Dance"])
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--hand", choices=("right", "left"), default="right")

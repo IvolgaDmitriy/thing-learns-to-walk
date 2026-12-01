@@ -99,6 +99,7 @@ pass the same interface check as playback.
 ```bash
 uv run --locked walk-export WujiHand2-Flat --checkpoint path/to/model.pt --output logs/deploy/flat
 uv run --locked walk-export WujiHand2-GetUp --checkpoint path/to/getup.pt --output logs/deploy/getup
+uv run --locked walk-export WujiHand2-Dance --checkpoint path/to/dance.pt --output logs/deploy/dance --hand left
 .venv-deploy/bin/walk-deploy logs/deploy/flat/config.yaml --dry-run --steps 250
 ```
 
@@ -111,6 +112,14 @@ The manifest also binds per-joint nominal PD gains from the compiled checkpoint
 model: `policy_kp_nm_per_rad` and `policy_kd_nm_s_per_rad`. These include model
 stiffness/damping scaling once, before episode randomization. Re-export older
 bundles that do not contain these gains.
+
+Dance bundles additionally contain checksum-bound `motion.npz` and
+`kinematics.npz`; copy the entire directory. The export uses the run's archived
+`motion/reference.npz` and validates it against the checkpoint. Dance consumes
+584 raw values (nine terms, four history samples), including measured joint
+velocity and palm-local fingertip errors. Its NumPy FK uses hinge transforms
+exported from the selected physical MJCF; runtime needs no simulator or global
+palm position. The 24-second reference wraps without resetting the controller.
 
 The scripted dry run walks through zero_torque, prepare, ready and policy states.
 Its mock hand follows sent targets immediately. To exercise the same controls
@@ -139,15 +148,17 @@ number of the physical hand matching the export:
 
 | Input | Effect |
 | --- | --- |
-| D-pad left / right in zero_torque | Select the previous / next YAML supplied on the command line |
+| D-pad left / right / down | Select GetUp / Flat / Dance; active policies switch while preserving holding torque |
 | Hold L1 and press Triangle | Use preparation gains; Flat approaches nominal pose, GetUp holds measured pose |
 | Hold R1 and press Cross in ready | Start the selected policy with fresh history and targets |
 | Left stick up / left, right stick left | Forward / left translation, counterclockwise yaw in the stance frame |
 | Circle | Stop the policy and return to zero_torque |
 | Ctrl-C | Disable joints, clear gains, close SDK resources and exit |
 
-Pass multiple YAML paths for checkpoints of the same hand. Selection requires returning to zero_torque, and
-the terminal prints the active slot and state. The policy integrates one
+Pass the GetUp, Flat and optional Dance YAML paths for the same hand. In
+zero_torque the arrows only select a policy; use the preparation/run chords to
+start. During active control, arrows switch to the requested loaded policy at
+an inference boundary. The terminal prints the active slot and state. The policy integrates one
 action every 20 ms. The 200 Hz publisher filters targets at the exported
 cutoff and bounds joint speed and position. Physical transport supplies its
 own delay. MIT V2 caps each device effort limit at the exported model limit.
@@ -174,9 +185,14 @@ other bench controllers before live deployment.
 
 GetUp starts its accumulated position targets from measured joints, matching
 `RecoveryAction.reset`, and supplies zero commands regardless of joystick sticks.
-Flat starts from its nominal stance. Each start clears observation history and
-last actions. Switching between GetUp and Flat is manual; no automatic recovery
-handoff is implemented. Zero_torque does not hold a standing pose.
+Flat starts from its nominal stance; standalone Dance prepares the first reference
+pose. Each start clears observation history and last actions. Active transitions
+retain the 200 Hz output filter and existing holding target. If gains differ,
+the runner enters `switch`, keeps publishing that target, and verifies the new
+profile in a worker before starting the destination actor. Circle first disables
+motors, drains any pending gain write, clears gains and enters zero_torque.
+Transitions require matching physical frames, timing, filter and joint limits.
+No automatic recovery handoff is implemented. Zero_torque does not hold a standing pose.
 
 The left SDK path processes every IMU callback through the same calibrated EKF
 used by replay and viewing. Startup requires at least one second of stationary

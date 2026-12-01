@@ -27,9 +27,25 @@ On continuation, `--agent.max-iterations` counts additional updates.
 
 ## Play a checkpoint
 
+Run one of the bundled policies from the repository root:
+
 ```bash
-walk-play WujiHand2-Flat --checkpoint path/to/model.pt
+walk-play WujiHand2-Flat --checkpoint checkpoints/flat/model.pt
+walk-play WujiHand2-GetUp --checkpoint checkpoints/getup/model.pt
+walk-play WujiHand2-Dance --checkpoint checkpoints/dance/model.pt
 ```
+
+Each directory contains `model.pt`, `agent.yaml` and `env.yaml`. The YAML files
+record the training configuration; playback uses the registered task and validates
+the checkpoint's policy interface. Diagnostic output paths are relative to the
+repository, and Dance's motion path points to its bundled `motion/reference.npz`,
+which playback loads automatically.
+
+These compact checkpoints retain the actor, its learned observation normalizer,
+policy interface and source provenance. They support playback and evaluation;
+resuming a training run requires its full checkpoint with critic and optimizer
+state. Supply another file with `--checkpoint path/to/model.pt` to play your own
+compatible policy.
 
 Open the Viser viewer on port 8080. The joysticks hold the last command after
 release. Center both to stop. Forward ports 8080 and 8081 for remote playback.

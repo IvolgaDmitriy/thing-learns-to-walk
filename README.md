@@ -36,11 +36,21 @@ procedural peacock-spider-inspired choreography.
 ## Install and run
 
 ```bash
+# Install the project and its locked dependencies.
 uv sync --locked
+
+# List the available simulation tasks.
 uv run --locked walk-list
+
+# Run the bundled Flat policy in the interactive simulation viewer.
+uv run --locked walk-play WujiHand2-Flat --checkpoint checkpoints/flat/model.pt
+
+# Optional: train a new Flat walking policy on the right hand in simulation.
 uv run --locked walk-train WujiHand2-Flat
-uv run --locked walk-play WujiHand2-Flat --checkpoint path/to/model.pt
 ```
+
+Pretrained Flat, GetUp and Dance policies and their training configurations are
+included in [checkpoints/](checkpoints/).
 
 [Training, playback and evaluation](docs/workflows.md) ·
 [Task settings](docs/tasks.md) · [Dance](docs/dance.md) ·

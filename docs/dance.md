@@ -9,8 +9,8 @@ The choreography draws on Hill & Otto's
 [illustrated ethogram of *Maratus speciosus*](https://peckhamia.com/peckhamia/PECKHAMIA_119.1.pdf)
 and Dario Trovato's [Peacock Spider Dances to YMCA](https://www.youtube.com/watch?v=xYIUFEQeh3g),
 edited from [Jürgen Otto's footage](https://www.youtube.com/watch?v=d_yYC5r8xMI).
-Poses and timing are authored for the robot. Source footage, motion data and
-music are not bundled.
+Poses and timing are authored for the robot. The procedural reference used by
+the bundled policy is included; source footage and music are not bundled.
 
 ## Generate a reference
 
@@ -44,6 +44,14 @@ limits, timing, finite arrays, loop closure and sampled native forward kinematic
 These are geometric checks; dynamic tracking is evaluated with the trained policy.
 
 ## Train and play
+
+Try the bundled policy and its archived reference:
+
+```bash
+uv run --locked walk-play WujiHand2-Dance --checkpoint checkpoints/dance/model.pt
+```
+
+To train a new policy and play or evaluate its checkpoint:
 
 ```bash
 uv run --locked walk-train WujiHand2-Dance \

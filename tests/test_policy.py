@@ -16,7 +16,7 @@ from thing_learns_to_walk.tasks.baseline.robot import floating_hand_spec
 
 
 def configure_motion(cfg, path):
-    if "motion" in cfg.commands:
+    if cfg.policy_variant == "dance":
         cfg.commands["motion"].motion_file = str(path)
     return cfg
 
@@ -27,6 +27,7 @@ def test_supported_tasks_are_registered():
         "WujiHand2-Flat",
         "WujiHand2-GetUp",
         "WujiHand2-Dance",
+        "WujiHand2-OK",
     }
 
 
@@ -45,7 +46,7 @@ def test_training_and_play_share_policy_interface(task, dance_motion_file):
     train = configure_motion(load_env_cfg(task), dance_motion_file)
     play = configure_motion(load_env_cfg(task, play=True), dance_motion_file)
     validate_interface(policy_interface(train), policy_interface(play))
-    if task == "WujiHand2-Dance":
+    if train.policy_variant in ("dance", "ok"):
         assert tuple(train.observations["actor"].terms) == DANCE_ACTOR_TERMS
         assert train.observations["actor"].history_length == 4
         assert train.commands["motion"].sampling_mode == "adaptive"
@@ -80,6 +81,29 @@ def test_task_factories_train_only_right_and_playback_selects_physical_hand(task
     assert (
         left.events["reset"].params["reference"]["joint_pos"] == right.events["reset"].params["reference"]["joint_pos"]
     )
+
+
+@pytest.mark.parametrize("field", ["root_pose", "stance_frame_offset", "default_joint_pos"])
+def test_checkpoint_allows_only_roundoff_in_settled_pose(field):
+    expected = policy_interface(load_env_cfg("WujiHand2-Flat"))
+    actual = copy.deepcopy(expected)
+    actual[field][-1] += 3e-13
+    validate_interface(expected, actual)
+    actual[field][-1] += 1e-9
+    with pytest.raises(ValueError, match=field):
+        validate_interface(expected, actual)
+    actual[field].pop()
+    with pytest.raises(ValueError, match=field):
+        validate_interface(expected, actual)
+
+
+def test_timing_and_action_scale_remain_exact():
+    expected = policy_interface(load_env_cfg("WujiHand2-OK"))
+    actual = copy.deepcopy(expected)
+    actual["physics_dt"] += 1e-14
+    actual["actions"]["scale"] += 1e-14
+    with pytest.raises(ValueError, match="actions, physics_dt"):
+        validate_interface(expected, actual)
 
 
 def test_changed_action_scale_or_joint_order_is_rejected():

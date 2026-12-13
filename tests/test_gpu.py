@@ -17,7 +17,7 @@ pytestmark = pytest.mark.gpu
 
 @pytest.mark.parametrize(
     ("name", "actor_size", "critic_size"),
-    [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295), ("Dance", 584, 367)],
+    [("Baseline", 392, 96), ("Flat", 392, 295), ("GetUp", 392, 295), ("Dance", 584, 367), ("OK", 584, 185)],
 )
 @pytest.mark.parametrize("hand", ["right", "left"])
 def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tmp_path, request):
@@ -29,7 +29,8 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
     task = f"WujiHand2-{name}"
     right_cfg = load_env_cfg(task, play=True)
     if "motion" in right_cfg.commands:
-        right_cfg.commands["motion"].motion_file = str(request.getfixturevalue("dance_motion_file"))
+        if name == "Dance":
+            right_cfg.commands["motion"].motion_file = str(request.getfixturevalue("dance_motion_file"))
         right_cfg.commands["motion"].debug_vis = False
     right_cfg.scene.num_envs = 4
     if "twist" in right_cfg.commands:
@@ -56,7 +57,7 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
         assert env.sim.model.body_mass.is_cuda
         assert env.sim.wp_data.qpos.device.is_cuda
         assert env.sim.wp_model.body_mass.device.is_cuda
-        if name == "Dance":
+        if name in ("Dance", "OK"):
             gains = env.sim.model.actuator_gainprm[..., 0]
             bias = env.sim.model.actuator_biasprm
             torch.testing.assert_close(gains, torch.ones_like(gains), rtol=0, atol=0)
@@ -69,7 +70,7 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
             assert obs["actor"].shape == (4, actor_size)
             assert obs["critic"].shape == (4, critic_size)
             for _ in range(100):
-                motion = env.command_manager.get_term("motion") if name == "Dance" else None
+                motion = env.command_manager.get_term("motion") if name in ("Dance", "OK") else None
                 phase = motion.time_steps.clone() if motion is not None else None
                 actions = policy(obs)
                 assert actions.shape == (4, 20) and torch.isfinite(actions).all()
@@ -78,7 +79,11 @@ def test_native_policy_rolls_out_on_cuda(name, actor_size, critic_size, hand, tm
                 assert all(torch.isfinite(value).all() for value in obs.values())
                 if motion is not None:
                     active = ~done.bool()
-                    expected = (phase + 1) % motion.motion.time_step_total
+                    expected = (
+                        (phase + 1) % motion.motion.time_step_total
+                        if name == "Dance"
+                        else (phase + 1).clamp_max(motion.motion.time_step_total - 1)
+                    )
                     torch.testing.assert_close(motion.time_steps[active], expected[active])
                     assert (motion.time_steps[~active] == 0).all()
         for key, value in runner.alg.get_policy().state_dict().items():

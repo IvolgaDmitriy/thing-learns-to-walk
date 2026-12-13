@@ -63,6 +63,7 @@ Verified development commands:
 
 ```bash
 uv run --locked walk-list
+uv run --locked walk-play WujiHand2-OK --checkpoint checkpoints/ok/model.pt --viewer none --steps 700 --device cpu
 uv run --locked walk-play WujiHand2-Dance --agent zero --viewer none --steps 5 --device cpu
 uv run --locked ruff check .
 uv run --locked ruff format --check .

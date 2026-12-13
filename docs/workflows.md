@@ -1,12 +1,16 @@
 # Train, play and evaluate
 
-The [Dance guide](dance.md) covers reference generation and motion tracking with
-the same training, playback and evaluation launchers.
+The [Dance](dance.md) and [OK](ok.md) guides cover motion tracking with the
+same training, playback and evaluation launchers.
 
 ## Install and train
 
-On Linux x86-64, install uv 0.11.3 or newer and use a driver compatible with
-both Torch (CUDA 12.8) and Warp (CUDA 13.4). Run from the repository root:
+Install uv 0.11.3 or newer on Linux x86-64 or macOS with Apple Silicon.
+For GPU training on Linux, use a driver compatible with both Torch (CUDA 12.8)
+and Warp (CUDA 13.4). On macOS, the same lockfile selects the CPU packages
+and `walk-train` uses the CPU. Use a small batch such as
+`--env.scene.num-envs 8` for a quick CPU check.
+Run these commands from the repository root.
 
 ```bash
 uv sync --locked
@@ -19,7 +23,7 @@ Choose `WujiHand2-Baseline` for the paper task. All tasks default to seed 42.
 Use `--agent.seed` to repeat a run with a different initialization and command
 sequence. Use `--env.scene.num-envs` to adjust the batch size for available memory.
 
-Runs are saved under `logs/rsl_rl/wuji_hand2_velocity_<variant>/<timestamp>/`.
+Runs are saved under `logs/rsl_rl/<experiment_name>/<timestamp>[_<run_name>]/`.
 Each contains `model_*.pt` checkpoints, TensorBoard events, the resolved
 configuration in `params/`, and the code revision and seed in `provenance.json`.
 To continue a compatible run, supply `--agent.initial-checkpoint PATH`.
@@ -33,21 +37,24 @@ Run one of the bundled policies from the repository root:
 walk-play WujiHand2-Flat --checkpoint checkpoints/flat/model.pt
 walk-play WujiHand2-GetUp --checkpoint checkpoints/getup/model.pt
 walk-play WujiHand2-Dance --checkpoint checkpoints/dance/model.pt
+walk-play WujiHand2-OK --checkpoint checkpoints/ok/model.pt
 ```
 
 Each directory contains `model.pt`, `agent.yaml` and `env.yaml`. The YAML files
-record the training configuration; playback uses the registered task and validates
+record the training configuration. Playback uses the registered task and validates
 the checkpoint's policy interface. Diagnostic output paths are relative to the
-repository, and Dance's motion path points to its bundled `motion/reference.npz`,
-which playback loads automatically.
+repository. Dance and OK automatically load `motion/reference.npz` next to the
+checkpoint. New tracking runs archive the reference in the same layout.
 
-These compact checkpoints retain the actor, its learned observation normalizer,
-policy interface and source provenance. They support playback and evaluation;
-resuming a training run requires its full checkpoint with critic and optimizer
-state. Supply another file with `--checkpoint path/to/model.pt` to play your own
-compatible policy.
+All bundled checkpoints retain the actor, its learned observation normalizer
+and policy interface. Flat, GetUp and Dance contain compact
+policies for playback and evaluation. OK includes the full training checkpoint
+with critic and optimizer state. Supply `--checkpoint path/to/model.pt` to
+play your own compatible policy.
 
-Open the Viser viewer on port 8080. The joysticks hold the last command after
+Both `walk-play` and `walk-evaluate` select CUDA when available and CPU otherwise.
+Use `--device cpu` to force CPU simulation. Open the Viser viewer at
+`http://127.0.0.1:8080`. For walking tasks the joysticks hold the last command after
 release. Center both to stop. Forward ports 8080 and 8081 for remote playback.
 Use `--hand left` to run the right-trained policy on the simulated left hand.
 Add `--heading-hold` for external yaw correction during translation.
@@ -55,7 +62,7 @@ Viser requires permission to bind a local listening socket. If that is denied,
 playback reports the error before starting the viewer; use `--viewer none` with
 `--steps` for a finite headless rollout in a restricted environment.
 
-For a six-second headless recording at a commanded forward speed of 0.04 m/s:
+To record six seconds of headless playback at 0.04 m/s on Linux, use EGL.
 
 ```bash
 MUJOCO_GL=egl walk-play WujiHand2-Flat --checkpoint path/to/model.pt \

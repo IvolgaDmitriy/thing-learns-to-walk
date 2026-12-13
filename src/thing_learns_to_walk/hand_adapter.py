@@ -49,12 +49,12 @@ class HandAdapter(nn.Module):
             raise ValueError(f"Unknown hand side: {hand}")
         if history_length < 1:
             raise ValueError("history_length must be positive")
-        if profile not in ("walking", "dance"):
+        if profile not in ("walking", "dance", "ok"):
             raise ValueError(f"Unknown hand observation profile: {profile}")
         self.hand = hand
         self.history_length = history_length
         self.profile = profile
-        term_signs = DANCE_TERM_SIGNS if profile == "dance" else TERM_SIGNS
+        term_signs = DANCE_TERM_SIGNS if profile in ("dance", "ok") else TERM_SIGNS
         self.observation_size = sum(map(len, term_signs)) * history_length
         signs = [value for term in term_signs for _ in range(history_length) for value in term]
         self.register_buffer("observation_signs", torch.tensor(signs, dtype=torch.float32))

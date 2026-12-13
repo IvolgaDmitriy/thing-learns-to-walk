@@ -69,7 +69,7 @@ def policy_interface(cfg, actor_model=None) -> dict:
         "history_length": actor.history_length,
         "history_order": "mjlab term-major, oldest to newest within each term",
         "actions": _plain(asdict(cfg.actions["joint_pos"])),
-        "action_mapping": "bounded_accumulated_tanh_v1",
+        "action_mapping": getattr(cfg.actions["joint_pos"], "action_mapping", "bounded_accumulated_tanh_v1"),
         "spec_parameters": _plain(getattr(robot.spec_fn, "keywords", {})),
         "actuators": actuators,
         "command_frame": "stance V: q_V = q_palm * q_offset; linear x/y and angular z components",
@@ -80,7 +80,7 @@ def policy_interface(cfg, actor_model=None) -> dict:
         "assets_sha256": assets,
     }
     activation = getattr(actor_model, "actor_mean_activation", "identity")
-    if cfg.policy_variant == "dance":
+    if cfg.policy_variant in ("dance", "ok"):
         motion = cfg.commands["motion"]
         interface["tracking_reference"] = {
             "schema": "wuji_dance_loop_v1",
@@ -94,6 +94,12 @@ def policy_interface(cfg, actor_model=None) -> dict:
         }
         interface["command_frame"] = "native palm IMU and fixed-base FK; phase-conditioned joint/gravity reference"
         interface["command_units"] = {"phase": "unitless", "joint_pos": "rad", "joint_vel": "rad/s"}
+        if cfg.policy_variant == "ok":
+            interface["tracking_reference"].update(
+                schema="wuji_flange_reference_v1",
+                command="phase, one_minus_phase, 20 joint positions, 20 joint velocities",
+                phase_wrap="clamp_to_last_frame_and_hold_without_sim_reset",
+            )
     if activation != "identity":
         # Nonparametric output transforms cannot be inferred from state shapes.
         interface["actor_mean_activation"] = activation
@@ -101,9 +107,27 @@ def policy_interface(cfg, actor_model=None) -> dict:
 
 
 def validate_interface(expected: dict, actual: dict) -> None:
-    changed = sorted(key for key in expected.keys() | actual.keys() if expected.get(key) != actual.get(key))
+    changed = expected.keys() ^ actual.keys()
+    for key in expected.keys() & actual.keys():
+        left, right = expected[key], actual[key]
+        if left == right:
+            continue
+        # MuJoCo's settled stance and Flat's derived preload differ by a few
+        # 1e-13 across x86-64 and arm64. Keep all other fields exact.
+        if (
+            key in ("root_pose", "stance_frame_offset", "default_joint_pos")
+            and isinstance(left, list)
+            and isinstance(right, list)
+            and len(left) == len(right)
+            and all(
+                isinstance(a, int | float) and isinstance(b, int | float) and abs(a - b) <= 1e-12
+                for a, b in zip(left, right, strict=True)
+            )
+        ):
+            continue
+        changed.add(key)
     if changed:
-        raise ValueError(f"Checkpoint policy interface is incompatible: {', '.join(changed)}")
+        raise ValueError(f"Checkpoint policy interface is incompatible: {', '.join(sorted(changed))}")
 
 
 def checkpoint_interface(path: Path, checkpoint: dict) -> dict:

@@ -11,16 +11,16 @@
 
 <p align="center">
   <strong>thing-learns-to-walk</strong> is a personal side project teaching a robot hand
-  to get up, walk, and dance, just for the fun of it.<br>
+  to get up, walk, dance and make gestures, just for the fun of it.<br>
   Policies for <strong>WujiHand 2</strong> are trained with reinforcement learning in
-  <a href="https://github.com/mujocolab/mjlab">mjlab</a> and tested on the real hand. Inspired by <a href="https://arxiv.org/abs/2609.17172"><em>Fingers as Legs</em></a>.
+  <a href="https://github.com/mujocolab/mjlab">mjlab</a>. The hardware demos below show GetUp, Walk and Dance. Inspired by <a href="https://arxiv.org/abs/2609.17172"><em>Fingers as Legs</em></a>.
 </p>
 
 **Simulation**
 
-| GetUp | Baseline | Flat | Dance |
-| --- | --- | --- | --- |
-| ![GetUp hand righting itself and standing on its fingertips in simulation](docs/media/getup.gif) | ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) | ![Trained hand policy performing the dance in simulation](docs/media/dance.gif) |
+| GetUp | Baseline | Flat | Dance | [OK](docs/ok.md) |
+| --- | --- | --- | --- | --- |
+| ![GetUp hand righting itself and standing on its fingertips in simulation](docs/media/getup.gif) | ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) | ![Trained hand policy performing the dance in simulation](docs/media/dance.gif) | ![Hand rising onto its flange and holding an OK gesture in simulation](docs/media/ok.gif) |
 
 **Real hardware**
 
@@ -31,9 +31,14 @@
 Baseline follows the paper’s crawling protocol. Flat adds backward commands,
 pad-contact rewards and penalties for joint motion at rest. GetUp trains the hand
 to right itself on the table and recover the Baseline stance. Dance tracks a
-procedural peacock-spider-inspired choreography.
+procedural peacock-spider-inspired choreography. [OK](docs/ok.md) rolls the
+hand onto its wrist flange, then brings the thumb and index finger together
+to hold a ring.
 
 ## Install and run
+
+Use uv on Linux x86-64 or macOS with Apple Silicon. Playback and evaluation
+use CUDA when available and CPU otherwise.
 
 ```bash
 # Install the project and its locked dependencies.
@@ -45,15 +50,18 @@ uv run --locked walk-list
 # Run the bundled Flat policy in the interactive simulation viewer.
 uv run --locked walk-play WujiHand2-Flat --checkpoint checkpoints/flat/model.pt
 
+# Replay the recorded OK gesture with the trained policy.
+uv run --locked walk-play WujiHand2-OK --checkpoint checkpoints/ok/model.pt
+
 # Optional: train a new Flat walking policy on the right hand in simulation.
 uv run --locked walk-train WujiHand2-Flat
 ```
 
-Pretrained Flat, GetUp and Dance policies and their training configurations are
+Pretrained Flat, GetUp, Dance and OK policies and their training configurations are
 included in [checkpoints/](checkpoints/).
 
 [Training, playback and evaluation](docs/workflows.md) ·
-[Task settings](docs/tasks.md) · [Dance](docs/dance.md) ·
+[Task settings](docs/tasks.md) · [Dance](docs/dance.md) · [OK](docs/ok.md) ·
 [Policy interface](docs/policy-interface.md)
 
 ## Acknowledgments

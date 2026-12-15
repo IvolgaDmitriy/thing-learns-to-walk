@@ -122,6 +122,8 @@ class InferenceEnv:
     def get_observations(self):
         if self.cfg.policy_variant == "dance":
             actor_dim, critic_dim = 584, 367
+        elif self.cfg.policy_variant == "ok":
+            actor_dim, critic_dim = 584, 185
         else:
             actor_dim = 392
             critic_dim = 295 if "domain_state" in self.cfg.observations["critic"].terms else 96
@@ -135,9 +137,9 @@ class InferenceEnv:
 @pytest.mark.parametrize("hand", ["right", "left"])
 def test_checkpoint_inference_preserves_weights_and_normalizer(tmp_path, task, hand, dance_motion_file):
     cfg = TASKS[task](num_envs=2, play=True)
-    if "motion" in cfg.commands:
+    if cfg.policy_variant == "dance":
         cfg.commands["motion"].motion_file = str(dance_motion_file)
-    size = 584 if cfg.policy_variant == "dance" else 392
+    size = 584 if cfg.policy_variant in ("dance", "ok") else 392
     agent = load_rl_cfg(task)
     agent.actor.hidden_dims = agent.critic.hidden_dims = (16, 8)
     original = HandOnPolicyRunner(InferenceEnv(cfg), asdict(agent))
@@ -153,7 +155,7 @@ def test_checkpoint_inference_preserves_weights_and_normalizer(tmp_path, task, h
     raw = torch.randn(2, size)
     before = {key: value.clone() for key, value in runtime.alg.get_policy().state_dict().items()}
     # The adapter is involutive; these two physical inputs represent one state.
-    adapter = HandAdapter(hand, 4, "dance") if cfg.policy_variant == "dance" else HandAdapter(hand)
+    adapter = HandAdapter(hand, 4, cfg.policy_variant) if cfg.policy_variant in ("dance", "ok") else HandAdapter(hand)
     physical = adapter.observations_to_policy(raw)
     with torch.inference_mode():
         expected = actor(TensorDict({"actor": raw}, batch_size=[2]))

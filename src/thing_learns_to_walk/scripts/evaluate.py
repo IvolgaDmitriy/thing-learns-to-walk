@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Evaluate locomotion, tabletop recovery, or first-episode dance tracking."""
+"""Evaluate locomotion, tabletop recovery, or first-episode motion tracking."""
 
 import argparse
 import json
@@ -59,7 +59,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("task", choices=TASKS)
-    parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--num-envs-per-command", "--num-trials", type=int, default=16)
     parser.add_argument("--seconds", type=float, default=30)
@@ -67,7 +67,7 @@ def main():
     parser.add_argument("--yaw-rate", type=float)
     parser.add_argument("--seed", type=int, default=43)
     parser.add_argument("--heading-hold", action="store_true")
-    parser.add_argument("--motion-file", type=Path, help="Dance reference; defaults to the checkpoint's archived clip")
+    parser.add_argument("--motion-file", type=Path, help="Override the checkpoint's motion reference")
     parser.add_argument(
         "--randomization-level",
         type=float,
@@ -90,22 +90,20 @@ def main():
     cfg = load_env_cfg(args.task, play=args.randomization_level == 0)
     motion_cfg = cfg.commands.get("motion")
     if motion_cfg is not None:
-        if (
-            args.heading_hold
-            or args.gait_trace
-            or args.speed is not None
-            or args.yaw_rate is not None
-            or args.randomization_level
-        ):
-            parser.error("Dance evaluation uses nominal tracking; velocity, gait and DR options do not apply")
+        if args.randomization_level and cfg.policy_variant != "ok":
+            parser.error("Dance evaluation uses nominal tracking and does not support randomization")
         archived = Path(args.checkpoint).parent / "motion/reference.npz"
         if args.motion_file is not None:
             motion_cfg.motion_file = str(args.motion_file)
         elif archived.is_file():
             motion_cfg.motion_file = str(archived)
         motion_cfg.debug_vis = False
+        if args.randomization_level:
+            motion_cfg.sampling_mode = motion_cfg.reset_mode = "start"
+            for group in cfg.observations.values():
+                group.enable_corruption = False
     elif args.motion_file is not None:
-        parser.error("--motion-file applies only to Dance tracking")
+        parser.error("--motion-file applies only to motion-tracking tasks")
     agent = load_rl_cfg(args.task)
     configure_checkpoint_actor(cfg, agent, args.checkpoint)
     cfg.scene.num_envs = n
@@ -146,9 +144,16 @@ def main():
         if motion_cfg is not None:
             import numpy as np
 
-            from thing_learns_to_walk.tasks.dance.evaluation import evaluate_tracking
+            if cfg.policy_variant == "ok":
+                from thing_learns_to_walk.tasks.ok.evaluation import evaluate_ok
 
-            results, arrays = evaluate_tracking(env, wrapper, policy, args.seconds)
+                results, arrays = evaluate_ok(
+                    env, wrapper, policy, args.seconds, randomized=args.randomization_level > 0
+                )
+            else:
+                from thing_learns_to_walk.tasks.dance.evaluation import evaluate_tracking
+
+                results, arrays = evaluate_tracking(env, wrapper, policy, args.seconds)
             np.savez_compressed(args.output / "tracking-trace.npz", **arrays)
             (args.output / "evaluation.json").write_text(json.dumps(results, indent=2) + "\n")
             args.motion_file = str(motion_cfg.motion_file)

@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--viewer", choices=("viser", "native", "none"), default="viser")
     parser.add_argument("--steps", type=int)
     parser.add_argument("--num-envs", type=int, default=1)
-    parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--command", type=float, nargs=3, metavar=("VX", "VY", "YAW"), default=(0, 0, 0))
     parser.add_argument("--heading-hold", action="store_true")
@@ -35,7 +35,7 @@ def main():
     parser.add_argument("--viser-port", type=int, default=8080)
     parser.add_argument("--joystick-port", type=int)
     parser.add_argument("--video", type=Path, help="Output directory for a rollout video")
-    parser.add_argument("--motion-file", type=Path, help="Dance reference; defaults to the checkpoint's archived clip")
+    parser.add_argument("--motion-file", type=Path, help="Override the checkpoint's motion reference")
     args = parser.parse_args()
     if args.agent == "trained" and (args.checkpoint is None or not args.checkpoint.is_file()):
         parser.error("--checkpoint must name an existing checkpoint for --agent trained")

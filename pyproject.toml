@@ -11,7 +11,8 @@ requires-python = ">=3.13,<3.14"
 license = "MIT"
 license-files = ["LICENSE", "src/thing_learns_to_walk/assets/wuji_hand2/LICENSE"]
 dependencies = [
-    "mjlab[cu128]==1.6.0",
+    "mjlab[cu128]==1.6.0; sys_platform == 'linux'",
+    "mjlab==1.6.0; sys_platform == 'darwin'",
     "mjviser==0.0.14",
     "mujoco~=3.11.0",
     "numpy>=2,<3",
@@ -36,15 +37,18 @@ dev = ["pytest>=9,<10", "ruff>=0.15,<1"]
 
 [tool.uv]
 required-version = ">=0.11.3"
-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 
 [tool.uv.build-backend]
 source-include = ["docs/**", "tests/**", "uv.lock", ".python-version"]
 
 # Extras on dependencies do not propagate their uv source configuration.
 [tool.uv.sources]
-torch = { index = "pytorch-cu128" }
-torchvision = { index = "pytorch-cu128" }
+torch = { index = "pytorch-cu128", marker = "sys_platform == 'linux'" }
+torchvision = { index = "pytorch-cu128", marker = "sys_platform == 'linux'" }
 
 [[tool.uv.index]]
 name = "pytorch-cu128"

@@ -9,6 +9,7 @@ from .runner import HandOnPolicyRunner
 from .tasks.baseline.locomotion import mirror_root
 from .tasks.baseline.robot import floating_hand_spec
 from .tasks.drive import uniform_pd_hand_spec
+from .tasks.ok.robot import scaled_hand_spec
 
 
 def play_env_cfg(right_cfg, hand: HandSide = "right"):
@@ -24,7 +25,7 @@ def play_env_cfg(right_cfg, hand: HandSide = "right"):
     robot = cfg.scene.entities["robot"]
     keywords = dict(robot.spec_fn.keywords)
     if (
-        robot.spec_fn.func not in (floating_hand_spec, uniform_pd_hand_spec)
+        robot.spec_fn.func not in (floating_hand_spec, uniform_pd_hand_spec, scaled_hand_spec)
         or keywords.get("hand_side", "right") != "right"
     ):
         raise ValueError("Expected the canonical floating right-hand model")
@@ -56,9 +57,9 @@ class HandPlaybackRunner(HandOnPolicyRunner):
         expected = play_env_cfg(right_cfg, physical_cfg.hand_side)
         validate_interface(policy_interface(expected), policy_interface(physical_cfg))
         actor = right_cfg.observations["actor"]
-        self.actor_profile = "dance" if right_cfg.policy_variant == "dance" else "walking"
-        terms = DANCE_ACTOR_TERMS if self.actor_profile == "dance" else ACTOR_TERMS
-        history = 4 if self.actor_profile == "dance" else 8
+        self.actor_profile = right_cfg.policy_variant if right_cfg.policy_variant in ("dance", "ok") else "walking"
+        terms = ACTOR_TERMS if self.actor_profile == "walking" else DANCE_ACTOR_TERMS
+        history = 8 if self.actor_profile == "walking" else 4
         if tuple(actor.terms) != terms or actor.history_length != history or not actor.flatten_history_dim:
             raise ValueError("Hand playback requires the task's canonical term-major actor history")
         self.actor_history_length = history

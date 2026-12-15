@@ -1,5 +1,8 @@
 # Locomotion tasks
 
+`WujiHand2-OK` adds a one-shot flange rise and a recorded OK gesture. See the
+[OK guide](ok.md) for its bundled policy, training recipe and reference contract.
+
 `WujiHand2-Dance` learns to track a procedural dance reference. See
 [dance generation, training and evaluation](dance.md).
 

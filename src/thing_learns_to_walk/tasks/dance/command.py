@@ -12,9 +12,12 @@ from .motion import BODY_FIELDS, JOINT_FIELDS, mirror_reference, read_reference,
 
 
 class DanceMotionCommand(MotionCommand):
+    read_reference = staticmethod(read_reference)
+    mirror_reference = staticmethod(mirror_reference)
+
     def __init__(self, cfg, env):
         robot = env.scene[cfg.entity_name]
-        arrays = read_reference(
+        arrays = self.read_reference(
             cfg.motion_file,
             robot.joint_names,
             robot.body_names,
@@ -24,7 +27,7 @@ class DanceMotionCommand(MotionCommand):
         if cfg.anchor_body_name != "right_palm_link" or cfg.body_names[0] != cfg.anchor_body_name:
             raise ValueError("Dance tracking requires the palm as the first tracked body and reset anchor")
         if env.cfg.hand_side == "left":
-            arrays = mirror_reference(arrays, env.step_dt)
+            arrays = self.mirror_reference(arrays, env.step_dt)
         validate_reference_kinematics(arrays, robot, env.sim.mj_model)
         # Reuse mjlab's ghost/scrubber, adaptive sampling, metrics and reset path.
         # The native loader is replaced by the validated arrays below so its

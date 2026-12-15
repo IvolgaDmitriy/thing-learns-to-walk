@@ -26,7 +26,7 @@
 
 | GetUp | Walk (work in progress) | Dance | [OK](docs/ok.md) |
 | --- | --- | --- | --- |
-| <img src="docs/media/getup-hardware.gif" alt="Real WujiHand 2 righting itself and standing on its fingertips" width="320"> | <img src="docs/media/walk-hardware.gif" alt="Real WujiHand 2 walking; gait is still being refined" width="320"> | <img src="docs/media/dance-hardware.gif" alt="Real WujiHand 2 performing the dance" width="320"> | <img src="docs/media/ok-hardware.gif" alt="Real WujiHand 2 rising onto its flange and holding an OK gesture" width="320"> |
+| <img src="docs/media/getup-hardware.gif" alt="Real WujiHand 2 righting itself and standing on its fingertips" height="180"> | <img src="docs/media/walk-hardware.gif" alt="Real WujiHand 2 walking; gait is still being refined" height="180"> | <img src="docs/media/dance-hardware.gif" alt="Real WujiHand 2 performing the dance" height="180"> | <img src="docs/media/ok-hardware.gif" alt="Real WujiHand 2 rising onto its flange and holding an OK gesture" height="180"> |
 
 Baseline follows the paper’s crawling protocol. Flat adds backward commands,
 pad-contact rewards and penalties for joint motion at rest. GetUp trains the hand

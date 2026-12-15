@@ -18,20 +18,20 @@
 
 **Simulation**
 
-| GetUp | Baseline | Flat | Dance | [OK](docs/ok.md) |
+| GetUp | Baseline | Flat | Dance | OK |
 | --- | --- | --- | --- | --- |
 | ![GetUp hand righting itself and standing on its fingertips in simulation](docs/media/getup.gif) | ![Baseline hand moving forward in simulation](docs/media/baseline.gif) | ![Flat hand moving forward in simulation](docs/media/flat.gif) | ![Trained hand policy performing the dance in simulation](docs/media/dance.gif) | ![Hand rising onto its flange and holding an OK gesture in simulation](docs/media/ok.gif) |
 
 **Real hardware**
 
-| GetUp | Walk (work in progress) | Dance | [OK](docs/ok.md) |
+| GetUp | Walk (work in progress) | Dance | OK |
 | --- | --- | --- | --- |
 | <img src="docs/media/getup-hardware.gif" alt="Real WujiHand 2 righting itself and standing on its fingertips" height="180"> | <img src="docs/media/walk-hardware.gif" alt="Real WujiHand 2 walking; gait is still being refined" height="180"> | <img src="docs/media/dance-hardware.gif" alt="Real WujiHand 2 performing the dance" height="180"> | <img src="docs/media/ok-hardware.gif" alt="Real WujiHand 2 rising onto its flange and holding an OK gesture" height="180"> |
 
 Baseline follows the paper’s crawling protocol. Flat adds backward commands,
 pad-contact rewards and penalties for joint motion at rest. GetUp trains the hand
 to right itself on the table and recover the Baseline stance. Dance tracks a
-procedural peacock-spider-inspired choreography. [OK](docs/ok.md) rolls the
+procedural peacock-spider-inspired choreography. OK rolls the
 hand onto its wrist flange, then brings the thumb and index finger together
 to hold a ring.
 

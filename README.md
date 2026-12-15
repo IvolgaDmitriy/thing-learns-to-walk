@@ -13,7 +13,7 @@
   <strong>thing-learns-to-walk</strong> is a personal side project teaching a robot hand
   to get up, walk, dance and make gestures, just for the fun of it.<br>
   Policies for <strong>WujiHand 2</strong> are trained with reinforcement learning in
-  <a href="https://github.com/mujocolab/mjlab">mjlab</a>. The hardware demos below show GetUp, Walk and Dance. Inspired by <a href="https://arxiv.org/abs/2609.17172"><em>Fingers as Legs</em></a>.
+  <a href="https://github.com/mujocolab/mjlab">mjlab</a>. The hardware demos below show GetUp, Walk, Dance and OK. Inspired by <a href="https://arxiv.org/abs/2609.17172"><em>Fingers as Legs</em></a>.
 </p>
 
 **Simulation**
@@ -24,9 +24,9 @@
 
 **Real hardware**
 
-| GetUp | Walk (work in progress) | Dance |
-| --- | --- | --- |
-| ![Real WujiHand 2 righting itself and standing on its fingertips](docs/media/getup-hardware.gif) | ![Real WujiHand 2 walking; gait is still being refined](docs/media/walk-hardware.gif) | ![Real WujiHand 2 performing the dance](docs/media/dance-hardware.gif) |
+| GetUp | Walk (work in progress) | Dance | [OK](docs/ok.md) |
+| --- | --- | --- | --- |
+| <img src="docs/media/getup-hardware.gif" alt="Real WujiHand 2 righting itself and standing on its fingertips" width="320"> | <img src="docs/media/walk-hardware.gif" alt="Real WujiHand 2 walking; gait is still being refined" width="320"> | <img src="docs/media/dance-hardware.gif" alt="Real WujiHand 2 performing the dance" width="320"> | <img src="docs/media/ok-hardware.gif" alt="Real WujiHand 2 rising onto its flange and holding an OK gesture" width="320"> |
 
 Baseline follows the paper’s crawling protocol. Flat adds backward commands,
 pad-contact rewards and penalties for joint motion at rest. GetUp trains the hand

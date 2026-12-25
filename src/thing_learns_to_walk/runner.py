@@ -89,6 +89,12 @@ class HandOnPolicyRunner(MjlabOnPolicyRunner):
 
     def save(self, path, infos=None):
         state = {}
+        env = self.env.unwrapped
+        if env.cfg.policy_variant in ("balance_v4", "balance_v5") and env.cfg.randomization.mode == "curriculum":
+            term = env.command_manager.get_term("twist")
+            state["balance_stages"] = term.stage.cpu()
+            if env.cfg.policy_variant == "balance_v5":
+                state["balance_passes"] = term.passed.cpu()
         if hasattr(self.env.unwrapped.cfg, "randomization"):
             from .common.schedule import randomization_state
 
@@ -147,6 +153,31 @@ class HandOnPolicyRunner(MjlabOnPolicyRunner):
 
             state = randomization_state(self.env.unwrapped)
             state.load_state_dict((infos or {}).get("randomization_state", {"origin_step": 0}))
+            env = self.env.unwrapped
+            if env.cfg.policy_variant in ("balance_v4", "balance_v5") and (load_cfg is None or load_cfg.get("critic")):
+                from .tasks.balance_v4.curriculum import practice, training
+
+                if training(env):
+                    term = practice(env)
+                    stages = (infos or {}).get("balance_stages")
+                    if stages is None or stages.shape != term.stage.shape:
+                        raise ValueError("Balance resume requires saved stages and the original number of worlds")
+                    if (stages < 0).any() or (stages >= len(term.table)).any():
+                        raise ValueError("Invalid balance stage in checkpoint")
+                    passes = (infos or {}).get("balance_passes")
+                    if env.cfg.policy_variant == "balance_v5":
+                        if (
+                            not isinstance(passes, torch.Tensor)
+                            or passes.shape != term.passed.shape
+                            or passes.dtype != torch.bool
+                        ):
+                            raise ValueError("Balance v5 resume requires saved directional results from v5")
+                        term.passed.copy_(passes)
+                        term.last_result.fill_(-1)
+                    elif passes is not None:
+                        raise ValueError("Cannot resume a Balance v5 curriculum with Balance v4")
+                    term.stage.copy_(stages)
+                    term.steps.zero_()
             # Model properties are resampled at the restored stage, not stage zero.
             self.env.reset()
         return infos

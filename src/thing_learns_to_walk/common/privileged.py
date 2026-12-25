@@ -125,8 +125,9 @@ def randomization_snapshot(env):
         "gyro_bias_rad_s": state.gyro_bias.cpu().tolist(),
         "command_delay_physics_steps": state.delays.cpu().tolist(),
     }
-    payload_ids, _ = robot.find_bodies("dorsal_payload")
-    payload = robot.indexing.body_ids[payload_ids]
-    snapshot["payload_mass_kg"] = field("body_mass", payload)
-    snapshot["payload_com_m"] = field("body_ipos", payload)
+    if "dorsal_payload" in robot.body_names:
+        payload_ids, _ = robot.find_bodies("dorsal_payload")
+        payload = robot.indexing.body_ids[payload_ids]
+        snapshot["payload_mass_kg"] = field("body_mass", payload)
+        snapshot["payload_com_m"] = field("body_ipos", payload)
     return snapshot

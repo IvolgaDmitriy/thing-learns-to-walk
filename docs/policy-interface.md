@@ -23,7 +23,44 @@ Commands use the stance frame V, with orientation `q_palm * q_offset` in
 MuJoCo's wxyz convention. The offset removes nominal palm tilt. V follows
 the palm as it tilts during motion.
 
-## Joint targets
+## Balance
+
+`WujiHand2-Balance`, `WujiHand2-Balance-v2` and `WujiHand2-Balance-v3` append `joint_vel` after
+`command` in the walking layout.
+The 20 joint velocities are in rad/s in the same order as the joint angles.
+The actor uses **69 values × 16 history samples = 1,104 inputs** at 50 Hz,
+ordered by term and then from oldest to newest. Left playback retains the
+joint velocity signs and applies the walking reflection to each IMU and
+command sample. The policy runs without ball tracking or tactile input.
+
+The critic receives the actor history plus 279 simulator values. These include
+the hand centre of mass relative to the ball centre, palm and ball linear
+velocities, and ball angular velocity. These four vectors use a horizontal
+frame aligned with the stance heading, Z up. Contact forces, drive state,
+hand dynamics, ball mass and ball-floor friction also inform the critic.
+
+Balance commands absolute joint offsets around the preloaded stance at 50 Hz.
+Each target is `clip(stance_target + 0.25 * clip(action, -1, 1), joint_limits)`
+in radians. Zero action returns to the preloaded target. The filter and delay
+buffer start at that target. The drive retains the shared 3 Hz filter, 20 ms
+delay, slew limits and actuator effort limits.
+
+The 868 g hand in v2 and v3 changes the root pose, nominal joint targets
+and mass parameters relative to the original Balance task. Versions 2 and 3
+share a policy interface. Use the task that produced the checkpoint to
+preserve its training schedule and evaluation metrics.
+
+`WujiHand2-Balance-v4` and `WujiHand2-Balance-v5` take one 69-value frame in the same term order at
+50 Hz. The right-hand actor normalizes it and runs a single 256-unit LSTM
+followed by a 512–256–128 MLP and the same 20 joint outputs. Left playback
+reflects the raw frame before normalization. Each world keeps its own hidden
+and cell states across command changes. Both states reset to zero at the
+start of every episode. The feedforward critic receives the current actor
+frame and 280 simulator values, including the assistance scale. Both tasks
+require a recurrent checkpoint and keep ball and contact state out of the actor.
+V5 also stores per-world directional results for training resume.
+
+## Incremental joint targets for the other tasks
 
 Every 20 ms the controller accumulates the actor output into joint targets
 in radians:

@@ -61,7 +61,8 @@ Pretrained Flat, GetUp, Dance and OK policies and their training configurations 
 included in [checkpoints/](checkpoints/).
 
 [Training, playback and evaluation](docs/workflows.md) ·
-[Task settings](docs/tasks.md) · [Dance](docs/dance.md) · [OK](docs/ok.md) ·
+[Task settings](docs/tasks.md) · [Balance on a basketball](docs/workflows.md#balance-on-a-basketball) ·
+[Dance](docs/dance.md) · [OK](docs/ok.md) ·
 [Policy interface](docs/policy-interface.md)
 
 ## Acknowledgments

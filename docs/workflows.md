@@ -92,6 +92,133 @@ comparisons, keep commands, seed, duration and heading hold consistent.
   before and after. Finger order runs from thumb to little finger. Use the
   joint-velocity traces at zero command to inspect tremor.
 
+## Balance on a basketball
+
+Inspect the initial stance with zero actions, then train a new policy. The free
+ball can tip the hand over in the zero-action preview. Balance has no bundled
+checkpoint.
+
+```bash
+uv run --locked walk-play WujiHand2-Balance --agent zero
+uv run --locked walk-train WujiHand2-Balance --agent.run-name balance-v1
+```
+
+Checkpoints appear under `logs/rsl_rl/wuji_hand2_velocity_balance/`. Start with
+a zero command to assess balance. After the [command ramp](tasks.md#balance-on-a-basketball)
+begins, test a slow translation and the joystick.
+
+```bash
+uv run --locked walk-play WujiHand2-Balance --checkpoint path/to/model.pt --command 0.03 0 0
+uv run --locked walk-evaluate WujiHand2-Balance --checkpoint path/to/model.pt \
+  --speed 0.03 --yaw-rate 0.10 --seconds 12 --num-envs-per-command 4 \
+  --output logs/evaluation/balance
+```
+
+Read `episode_duration_s` and `survival_fraction` first. Compare
+`ball_velocity_xy_m_s_by_env` with the command and inspect
+`ball_xy_error_m_s_by_env`, `floor_slip_m_s_by_env`, `loaded_tips_by_env`
+and `max_com_offset_m_by_env`. Ball metrics include the first second and
+exclude the reset state. The motion check requires palm progress and ball
+tracking for translations, with mean ball velocity error at most 60% of the
+command speed. Stops and turns allow 0.015 m/s of mean ball drift.
+
+### Train and evaluate Balance v2
+
+Start a fresh run for the [868 g hand and rolling rewards](tasks.md#balance-v2).
+The default run takes 8,000 updates with checkpoints every 250 updates under
+`logs/rsl_rl/wuji_hand2_velocity_balance_v2/`.
+
+```bash
+uv run --locked walk-train WujiHand2-Balance-v2 --agent.run-name rolling-dr-v2
+uv run --locked walk-play WujiHand2-Balance-v2 --checkpoint path/to/model.pt --command 0.02 0 0
+uv run --locked walk-evaluate WujiHand2-Balance-v2 --checkpoint path/to/model.pt \
+  --speed 0.02 --yaw-rate 0.05 --seconds 20 --num-envs-per-command 16 \
+  --randomization-level 1 --output logs/evaluation/balance-v2-dr
+```
+
+Use `--randomization-level 0` with a separate output directory for nominal
+evaluation. Inspect `randomization-samples.json` for the actual masses, local
+centres of mass, friction and motor parameters. During training, compare
+`Episode_Metrics/ball_progress_m_s` with `Episode_Metrics/commanded_speed_m_s`
+and check `Episode_Reward/finger_transfer` for loaded returns.
+
+### Train and evaluate Balance v3
+
+Start from scratch to include [straight-line stepping practice](tasks.md#balance-v3).
+Checkpoints appear every 250 updates under
+`logs/rsl_rl/wuji_hand2_velocity_balance_v3/`.
+
+```bash
+uv run --locked walk-train WujiHand2-Balance-v3 --agent.run-name stepping-dr-v3
+uv run --locked walk-play WujiHand2-Balance-v3 --checkpoint path/to/model.pt --command 0.02 0 0
+uv run --locked walk-evaluate WujiHand2-Balance-v3 --checkpoint path/to/model.pt \
+  --speed 0.02 --yaw-rate 0.05 --seconds 20 --num-envs-per-command 16 \
+  --output logs/evaluation/balance-v3
+```
+
+In TensorBoard, `Episode_Metrics/recent_count` measures how many distinct
+fingers completed a loaded return over the preceding second, averaged over
+the episode. `Episode_Metrics/alternating` measures the fraction of time
+with alternating support. Check both against `Episode_Metrics/ball_progress_m_s`.
+
+The evaluator records `loaded_returns_per_finger_by_env` in thumb-to-pinky
+order and `alternating_support_fraction_by_env` for the first episode,
+including the first second. Compare these with survival and ball velocity.
+Add `--randomization-level 1` and choose a separate output directory for
+full physical randomization. Both evaluation modes disable the spring.
+
+### Train and evaluate Balance v4
+
+Start a new recurrent policy for the [adaptive curriculum](tasks.md#balance-v4).
+The default run saves every 250 updates under
+`logs/rsl_rl/wuji_hand2_velocity_balance_v4/` and ends at `model_7999.pt`.
+
+```bash
+uv run --locked walk-train WujiHand2-Balance-v4 --agent.run-name recurrent-dr-v4
+uv run --locked walk-play WujiHand2-Balance-v4 --checkpoint path/to/model.pt --command 0.02 0 0
+uv run --locked walk-evaluate WujiHand2-Balance-v4 --checkpoint path/to/model.pt \
+  --speed 0.02 --yaw-rate 0.05 --seconds 20 --num-envs-per-command 16 \
+  --output logs/evaluation/balance-v4
+```
+
+In TensorBoard, follow `Curriculum/balance/moving_fraction` for the share of
+worlds practising translation and `Curriculum/balance/free_rolling_fraction`
+for those that reached unassisted rolling trials. Check signed travel with
+`Episode_Metrics/rolling_distance_m`. A full resume with
+`--agent.initial-checkpoint path/to/model.pt` restores the stage of each world.
+Use the same world count. Each resumed episode starts with fresh LSTM state.
+
+Compare first-episode survival, ball velocity and finger returns on the free
+ball. Repeat evaluation with `--randomization-level 1` and a separate output
+directory to test the full physical range independently of the training stages.
+
+### Train and evaluate Balance v5
+
+Start a fresh run for [bidirectional practice](tasks.md#balance-v5). The
+default 8,000 updates save checkpoints every 250 updates under
+`logs/rsl_rl/wuji_hand2_velocity_balance_v5/`.
+
+```bash
+uv run --locked walk-train WujiHand2-Balance-v5 --agent.run-name bidirectional-dr-v5
+uv run --locked walk-play WujiHand2-Balance-v5 --checkpoint path/to/model.pt --command 0.02 0 0
+uv run --locked walk-play WujiHand2-Balance-v5 --checkpoint path/to/model.pt --command -0.02 0 0
+uv run --locked walk-evaluate WujiHand2-Balance-v5 --checkpoint path/to/model.pt \
+  --speed 0.02 --yaw-rate 0.05 --seconds 20 --num-envs-per-command 16 --seed 43 \
+  --output logs/evaluation/balance-v5
+```
+
+In TensorBoard, `Curriculum/balance/forward_success` and
+`Curriculum/balance/backward_success` show the share of worlds whose latest
+straight trial in that direction passed. Each metric starts at zero and
+counts only worlds that attempted that direction since launch or resume.
+Compare these with `Curriculum/balance/free_rolling_fraction` and the
+unassisted evaluation. Check `max_abs_heading_change_deg_by_env` for unwanted
+turns, including full circles.
+
+To resume, pass `--agent.initial-checkpoint path/to/model.pt` to the training
+command with a v5 checkpoint and the same number of worlds. This restores
+each world's stage and its completed trials. Episodes restart with fresh LSTM state.
+
 ## Recover the standing pose
 
 ```bash

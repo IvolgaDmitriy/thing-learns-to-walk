@@ -118,12 +118,17 @@ class InferenceEnv:
         self.num_actions = 20
         self.device = "cpu"
         self.common_step_counter = 0
+        self.episode_length_buf = torch.zeros(self.num_envs, dtype=torch.long)
 
     def get_observations(self):
         if self.cfg.policy_variant == "dance":
             actor_dim, critic_dim = 584, 367
         elif self.cfg.policy_variant == "ok":
             actor_dim, critic_dim = 584, 185
+        elif self.cfg.policy_variant in ("balance", "balance_v2", "balance_v3"):
+            actor_dim, critic_dim = 1104, 279
+        elif self.cfg.policy_variant in ("balance_v4", "balance_v5"):
+            actor_dim, critic_dim = 69, 280
         else:
             actor_dim = 392
             critic_dim = 295 if "domain_state" in self.cfg.observations["critic"].terms else 96
@@ -139,7 +144,11 @@ def test_checkpoint_inference_preserves_weights_and_normalizer(tmp_path, task, h
     cfg = TASKS[task](num_envs=2, play=True)
     if cfg.policy_variant == "dance":
         cfg.commands["motion"].motion_file = str(dance_motion_file)
-    size = 584 if cfg.policy_variant in ("dance", "ok") else 392
+    profile = cfg.policy_variant if cfg.policy_variant in ("dance", "ok", "balance") else "walking"
+    if cfg.policy_variant in ("balance_v2", "balance_v3", "balance_v4", "balance_v5"):
+        profile = "balance"
+    adapter = HandAdapter(hand, cfg.observations["actor"].history_length, profile)
+    size = adapter.observation_size
     agent = load_rl_cfg(task)
     agent.actor.hidden_dims = agent.critic.hidden_dims = (16, 8)
     original = HandOnPolicyRunner(InferenceEnv(cfg), asdict(agent))
@@ -155,14 +164,23 @@ def test_checkpoint_inference_preserves_weights_and_normalizer(tmp_path, task, h
     raw = torch.randn(2, size)
     before = {key: value.clone() for key, value in runtime.alg.get_policy().state_dict().items()}
     # The adapter is involutive; these two physical inputs represent one state.
-    adapter = HandAdapter(hand, 4, cfg.policy_variant) if cfg.policy_variant in ("dance", "ok") else HandAdapter(hand)
     physical = adapter.observations_to_policy(raw)
-    with torch.inference_mode():
-        expected = actor(TensorDict({"actor": raw}, batch_size=[2]))
-    for _ in range(3):
+    for step in range(3):
+        runtime.env.episode_length_buf[:] = step
+        if step == 2:
+            runtime.env.episode_length_buf[0] = 0
+        with torch.inference_mode():
+            actor.reset(runtime.env.episode_length_buf == 0)
+            expected = actor(TensorDict({"actor": raw}, batch_size=[2]))
         actual = policy(TensorDict({"actor": physical}, batch_size=[2]))
         torch.testing.assert_close(actual, expected, atol=0, rtol=0)
         assert not actual.requires_grad
+        if actor.is_recurrent:
+            if step == 0:
+                first = actual.clone()
+            elif step == 2:
+                torch.testing.assert_close(first[0], actual[0])
+                assert not torch.allclose(first[1], actual[1])
     for key, value in runtime.alg.get_policy().state_dict().items():
         torch.testing.assert_close(value, before[key], atol=0, rtol=0)
     assert file_sha256(checkpoint) == digest

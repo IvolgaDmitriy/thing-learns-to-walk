@@ -130,6 +130,12 @@ def main():
         twist_cfg.heading_hold = args.heading_hold
         twist_cfg.debug_vis = False
     cfg.terminations.pop("time_out", None)
+    # Randomized evaluation uses the training configuration, always without guidance.
+    cfg.events.pop("lateral_spring", None)
+    if cfg.policy_variant in ("balance_v4", "balance_v5"):
+        cfg.events.pop("stabilize", None)
+        cfg.events.pop("push", None)
+        cfg.curriculum.clear()
     cfg.randomization.mode = "fixed" if args.randomization_level else "off"
     cfg.randomization.final_level = args.randomization_level
     cfg.randomization.nominal_fraction = 0
@@ -176,6 +182,21 @@ def main():
         from thing_learns_to_walk.common.privileged import randomization_snapshot
 
         initial_randomization = randomization_snapshot(env)
+        balance = None
+        if cfg.policy_variant in ("balance_v2", "balance_v3", "balance_v4", "balance_v5"):
+            from thing_learns_to_walk.tasks.ok.randomization import randomization_snapshot as hand_snapshot
+
+            initial_randomization.update(hand_snapshot(env))
+        if cfg.policy_variant in ("balance", "balance_v2", "balance_v3", "balance_v4", "balance_v5"):
+            from thing_learns_to_walk.tasks.balance.evaluation import BalanceMetrics, ball_parameters
+
+            if cfg.policy_variant in ("balance_v3", "balance_v4", "balance_v5"):
+                from thing_learns_to_walk.tasks.balance_v3.evaluation import SteppingMetrics
+
+                balance = SteppingMetrics(env)
+            else:
+                balance = BalanceMetrics(env)
+            initial_randomization.update(ball_parameters(env))
         initial_position = env.scene["robot"].data.root_link_pos_w.clone()
         initial_heading = mdp.walking_heading(env).clone()
         cumulative_yaw = torch.zeros_like(initial_heading)
@@ -242,8 +263,11 @@ def main():
                 action = policy(obs)
                 clipped = (action.abs() > wrapper.clip_actions).float().mean(-1)
                 obs, _, done, _ = wrapper.step(action)
+                policy.reset(done)
                 duration[active & done.bool()] = (step + 1) * env.step_dt
                 active &= ~done.bool()
+                if balance is not None:
+                    balance.update(env, active, commands)
                 dyaw = mdp.walking_heading(env) - old_yaw
                 yaw_step = torch.atan2(dyaw.sin(), dyaw.cos())
                 cumulative_yaw[active] += yaw_step[active]
@@ -409,7 +433,10 @@ def main():
                 passed &= maximum_displacement[ids] < 0.08
             else:
                 passed &= (maximum_displacement[ids] < 0.02) & (distance[:, 2].abs() < 0.15)
-            if any(command):
+            if balance is not None:
+                # A rolling support can move without five distinct aerial steps.
+                passed &= balance.tracking_passed(ids, command)
+            elif any(command):
                 passed &= (steps[ids] >= 5).sum(dim=-1) >= 2
             result = {
                 **{key: value[ids] for key, value in gait_summary.items()},
@@ -478,6 +505,8 @@ def main():
                     ),
                     max_unloaded_s_per_finger_by_env=sampled_rows(max_unloaded[ids], count[ids]),
                 )
+            if balance is not None:
+                result.update(balance.summary(ids))
             results.append(result)
             print(json.dumps(result), flush=True)
         np.savez_compressed(

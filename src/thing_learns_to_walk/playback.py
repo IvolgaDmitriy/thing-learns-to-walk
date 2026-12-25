@@ -3,7 +3,17 @@
 import copy
 from functools import partial
 
-from .hand_adapter import ACTOR_TERMS, DANCE_ACTOR_TERMS, AdaptedHandPolicy, HandAdapter, HandSide
+import torch
+
+from .hand_adapter import (
+    ACTOR_TERMS,
+    BALANCE_ACTOR_TERMS,
+    BALANCE_HISTORY_LENGTH,
+    DANCE_ACTOR_TERMS,
+    AdaptedHandPolicy,
+    HandAdapter,
+    HandSide,
+)
 from .policy import policy_interface, validate_interface
 from .runner import HandOnPolicyRunner
 from .tasks.baseline.locomotion import mirror_root
@@ -57,9 +67,14 @@ class HandPlaybackRunner(HandOnPolicyRunner):
         expected = play_env_cfg(right_cfg, physical_cfg.hand_side)
         validate_interface(policy_interface(expected), policy_interface(physical_cfg))
         actor = right_cfg.observations["actor"]
-        self.actor_profile = right_cfg.policy_variant if right_cfg.policy_variant in ("dance", "ok") else "walking"
-        terms = ACTOR_TERMS if self.actor_profile == "walking" else DANCE_ACTOR_TERMS
-        history = 8 if self.actor_profile == "walking" else 4
+        if right_cfg.policy_variant in ("dance", "ok"):
+            self.actor_profile, terms, history = right_cfg.policy_variant, DANCE_ACTOR_TERMS, 4
+        elif right_cfg.policy_variant in ("balance", "balance_v2", "balance_v3"):
+            self.actor_profile, terms, history = "balance", BALANCE_ACTOR_TERMS, BALANCE_HISTORY_LENGTH
+        elif right_cfg.policy_variant in ("balance_v4", "balance_v5"):
+            self.actor_profile, terms, history = "balance", BALANCE_ACTOR_TERMS, 1
+        else:
+            self.actor_profile, terms, history = "walking", ACTOR_TERMS, 8
         if tuple(actor.terms) != terms or actor.history_length != history or not actor.flatten_history_dim:
             raise ValueError("Hand playback requires the task's canonical term-major actor history")
         self.actor_history_length = history
@@ -76,6 +91,19 @@ class HandPlaybackRunner(HandOnPolicyRunner):
         adapter = HandAdapter(self.env.unwrapped.cfg.hand_side, self.actor_history_length, self.actor_profile).to(
             device or self.device
         )
+        if actor.is_recurrent:
+            # The TorchScript export stores one world's state. Use native
+            # batched inference and handle both viewer resets and auto-resets.
+            actor.reset()
+
+            @torch.inference_mode()
+            def recurrent_policy(observations):
+                actor.reset(self.env.episode_length_buf == 0)
+                raw = adapter.observations_to_policy(observations["actor"])
+                return adapter.actions_from_policy(actor({"actor": raw}))
+
+            return recurrent_policy
+
         frozen = AdaptedHandPolicy(actor.as_jit(), adapter)
 
         def policy(observations):

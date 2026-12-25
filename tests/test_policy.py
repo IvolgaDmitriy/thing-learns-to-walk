@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
-from thing_learns_to_walk.hand_adapter import DANCE_ACTOR_TERMS
+from thing_learns_to_walk.hand_adapter import BALANCE_ACTOR_TERMS, DANCE_ACTOR_TERMS
 from thing_learns_to_walk.playback import play_env_cfg
 from thing_learns_to_walk.policy import checkpoint_interface, file_sha256, policy_interface, validate_interface
 from thing_learns_to_walk.tasks import TASKS
@@ -28,6 +28,11 @@ def test_supported_tasks_are_registered():
         "WujiHand2-GetUp",
         "WujiHand2-Dance",
         "WujiHand2-OK",
+        "WujiHand2-Balance",
+        "WujiHand2-Balance-v2",
+        "WujiHand2-Balance-v3",
+        "WujiHand2-Balance-v4",
+        "WujiHand2-Balance-v5",
     }
 
 
@@ -55,10 +60,18 @@ def test_training_and_play_share_policy_interface(task, dance_motion_file):
         assert play.episode_length_s > 1e8
         return
     expected = ["joint_pos", "gravity", "angular_velocity", "last_action", "command"]
-    if task != "WujiHand2-GetUp":
+    if train.policy_variant in ("balance", "balance_v2", "balance_v3", "balance_v4", "balance_v5"):
+        expected = list(BALANCE_ACTOR_TERMS)
+        assert expected == ["joint_pos", "gravity", "angular_velocity", "last_action", "command", "joint_vel"]
+        assert {"ball_state", "ball_dynamics", "domain_state"} <= train.observations["critic"].terms.keys()
+        assert train.commands["twist"].max_linear_speed == 0.10
+    elif task != "WujiHand2-GetUp":
         assert train.commands["twist"].max_linear_speed >= 0.16
     assert list(train.observations["actor"].terms) == expected
-    assert train.observations["actor"].history_length == 8
+    history = 16 if "ball_state" in train.observations["critic"].terms else 8
+    assert train.observations["actor"].history_length == (
+        1 if train.policy_variant in ("balance_v4", "balance_v5") else history
+    )
     assert "state" in train.observations["critic"].terms
     assert train.sim.mujoco.timestep * train.decimation == 0.02
     assert "time_out" not in play.terminations

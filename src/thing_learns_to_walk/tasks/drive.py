@@ -5,8 +5,13 @@ from functools import partial
 from .baseline.robot import floating_hand_spec
 
 
-def uniform_pd_hand_spec(*, kp, kd, payload_mass, friction, hand_side="right"):
-    spec = floating_hand_spec(hand_side=hand_side, payload_mass=payload_mass, friction=friction)
+def uniform_pd_hand_spec(*, kp, kd, payload_mass, friction, hand_side="right", total_mass_kg=None):
+    build = floating_hand_spec
+    if total_mass_kg is not None:
+        from .ok.robot import scaled_hand_spec
+
+        build = partial(scaled_hand_spec, total_mass_kg=total_mass_kg)
+    spec = build(hand_side=hand_side, payload_mass=payload_mass, friction=friction)
     for actuator in spec.actuators:
         actuator.gainprm[0] = kp
         actuator.biasprm[1:3] = (-kp, -kd)

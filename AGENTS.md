@@ -65,6 +65,11 @@ Verified development commands:
 uv run --locked walk-list
 uv run --locked walk-play WujiHand2-OK --checkpoint checkpoints/ok/model.pt --viewer none --steps 700 --device cpu
 uv run --locked walk-play WujiHand2-Dance --agent zero --viewer none --steps 5 --device cpu
+uv run --locked walk-play WujiHand2-Balance --agent zero --viewer none --steps 64 --device cpu
+uv run --locked walk-play WujiHand2-Balance-v2 --agent zero --viewer none --steps 64 --device cpu
+uv run --locked walk-play WujiHand2-Balance-v3 --agent zero --viewer none --steps 64 --device cpu
+uv run --locked walk-play WujiHand2-Balance-v4 --agent zero --viewer none --steps 64 --device cpu
+uv run --locked walk-play WujiHand2-Balance-v5 --agent zero --viewer none --steps 64 --device cpu
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked pytest -m 'not gpu'

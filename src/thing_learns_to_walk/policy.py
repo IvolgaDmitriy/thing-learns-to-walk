@@ -80,6 +80,14 @@ def policy_interface(cfg, actor_model=None) -> dict:
         "assets_sha256": assets,
     }
     activation = getattr(actor_model, "actor_mean_activation", "identity")
+    if getattr(actor_model, "is_recurrent", False):
+        memory = actor_model.rnn.rnn
+        interface["recurrent_actor"] = {
+            "type": type(memory).__name__,
+            "hidden_size": memory.hidden_size,
+            "layers": memory.num_layers,
+            "reset": "zero on episode reset",
+        }
     if cfg.policy_variant in ("dance", "ok"):
         motion = cfg.commands["motion"]
         interface["tracking_reference"] = {

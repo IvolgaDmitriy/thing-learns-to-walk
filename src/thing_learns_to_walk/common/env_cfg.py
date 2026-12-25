@@ -98,6 +98,6 @@ class RandomizedHandEnvCfg(HandVelocityEnvCfg):
     """Nominal policy timing; training delay bounds are a recorded DR envelope."""
     randomization: RandomizationCfg = field(default_factory=RandomizationCfg)
     imu: ImuCorruptionCfg = field(default_factory=ImuCorruptionCfg)
-    randomization_profile: tyro.conf.Suppress[Literal["paper", "full"]] = "paper"
+    randomization_profile: tyro.conf.Suppress[Literal["paper", "full", "ok"]] = "paper"
     privileged_critic: bool = False
     """Zero the extra critic block when False, for an information-only ablation."""

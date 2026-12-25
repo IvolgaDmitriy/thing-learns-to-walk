@@ -45,7 +45,7 @@ class OkRandomizationCfg(RandomizationCfg):
 
 
 @requires_model_fields("body_mass", "body_ipos", "body_inertia", recompute=RecomputeLevel.set_const)
-def randomize_hand_mass_com(env, env_ids, asset_cfg):
+def randomize_hand_mass_com(env, env_ids, asset_cfg, palm_level=None):
     state = randomization_state(env)
     cfg = state.cfg
     cfg.validate()
@@ -74,11 +74,13 @@ def randomize_hand_mass_com(env, env_ids, asset_cfg):
     delta = (torch.rand(len(env_ids), len(bodies), 3, device=env.device) * 2 - 1) * widths[None, :, None]
     env.sim.model.body_mass[env_ids[:, None], bodies] = masses
     env.sim.model.body_inertia[env_ids[:, None], bodies] = default("body_inertia")[bodies] * ratio[..., None]
+    if palm_level is not None:
+        level = torch.where(bodies == robot.indexing.root_body_id, palm_level[:, None] * cfg.inertia_scale, level)
     env.sim.model.body_ipos[env_ids[:, None], bodies] = default("body_ipos")[bodies] + delta * level[..., None]
 
 
 @requires_model_fields("geom_friction", "geom_solref")
-def randomize_mat_contacts(env, env_ids, asset_cfg):
+def randomize_mat_contacts(env, env_ids, asset_cfg, finger_bounds=None):
     state = randomization_state(env)
     cfg = state.cfg
     robot = env.scene[asset_cfg.name]
@@ -93,9 +95,15 @@ def randomize_mat_contacts(env, env_ids, asset_cfg):
         columns = [i for i, name in enumerate(names) if name.startswith(prefix)]
         if not columns:
             raise ValueError(f"Missing contact region: {prefix}")
-        sample = torch.empty(len(env_ids), 1, device=env.device).uniform_(*bounds)
         nominal = default("geom_friction")[geoms[columns], 0]
-        friction[:, columns, 0] = nominal + level * (sample - nominal)
+        if finger_bounds is not None and prefix.startswith("right_finger"):
+            low, high = finger_bounds
+            sample = low + torch.rand_like(level) * (high - low)
+            strength = (level > 0) * state.level
+        else:
+            sample = torch.empty_like(level).uniform_(*bounds)
+            strength = level
+        friction[:, columns, 0] = nominal + strength * (sample - nominal)
     env.sim.model.geom_friction[env_ids[:, None], geoms] = friction
     # Hand geoms have higher priority than the plane, so these parameters
     # govern the effective hand/table contacts, including low-friction cases.

@@ -11,6 +11,9 @@ HandSide = Literal["right", "left"]
 # order already agree. Polar vectors reflect Y; axial vectors reflect X and Z.
 ACTOR_TERMS = ("joint_pos", "gravity", "angular_velocity", "last_action", "command")
 TERM_SIGNS = ((1,) * 20, (1, -1, 1), (-1, 1, -1), (1,) * 20, (1, -1, -1))
+BALANCE_ACTOR_TERMS = (*ACTOR_TERMS, "joint_vel")
+BALANCE_TERM_SIGNS = (*TERM_SIGNS, (1,) * 20)
+BALANCE_HISTORY_LENGTH = 16
 DANCE_ACTOR_TERMS = (
     "joint_pos",
     "joint_vel",
@@ -49,12 +52,14 @@ class HandAdapter(nn.Module):
             raise ValueError(f"Unknown hand side: {hand}")
         if history_length < 1:
             raise ValueError("history_length must be positive")
-        if profile not in ("walking", "dance", "ok"):
+        if profile not in ("walking", "balance", "dance", "ok"):
             raise ValueError(f"Unknown hand observation profile: {profile}")
         self.hand = hand
         self.history_length = history_length
         self.profile = profile
         term_signs = DANCE_TERM_SIGNS if profile in ("dance", "ok") else TERM_SIGNS
+        if profile == "balance":
+            term_signs = BALANCE_TERM_SIGNS
         self.observation_size = sum(map(len, term_signs)) * history_length
         signs = [value for term in term_signs for _ in range(history_length) for value in term]
         self.register_buffer("observation_signs", torch.tensor(signs, dtype=torch.float32))
